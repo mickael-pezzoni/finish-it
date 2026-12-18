@@ -21,7 +21,7 @@ const page = (title: string, body: string) => `<!doctype html>
   button.primary{background:#1c1b19;color:#fff;border-color:#1c1b19}
 </style></head><body><main>${body}</main></body></html>`;
 
-function consentPage(details: ConsentDescription, handle: string, username: string) {
+function consentPage(details: ConsentDescription, handle: string, email: string) {
   const name = escape(details.clientName || "Une application");
   const origin = details.clientDomain
     ? `Publiée par <strong>${escape(details.clientDomain)}</strong>.`
@@ -29,7 +29,7 @@ function consentPage(details: ConsentDescription, handle: string, username: stri
   return page(
     `Autoriser ${name}`,
     `<h1>Autoriser ${name} à accéder à Finish it ?</h1>
-<p>Connecté en tant que <strong>${escape(username)}</strong>. ${origin}</p>
+<p>Connecté en tant que <strong>${escape(email)}</strong>. ${origin}</p>
 <p>L'accès sera envoyé à <strong>${escape(details.redirectHost)}</strong>. L'application pourra lire et modifier tes projets et tes tâches.</p>
 ${details.redirectIsLoopback ? '<p class="warn">Cet accès part vers une application de ton ordinateur. Continue seulement si tu viens de lancer la connexion depuis elle.</p>' : ""}
 <form method="post">
@@ -57,7 +57,7 @@ export async function handleAuthorize(request: Request, env: OAuthEnv): Promise<
       const details = await oauth.describeConsent(authRequest);
       const consent = await oauth.beginConsent(authRequest);
       consent.headers.set("Content-Type", "text/html; charset=utf-8");
-      return new Response(consentPage(details, consent.handle, user.username), { headers: consent.headers });
+      return new Response(consentPage(details, consent.handle, user.email), { headers: consent.headers });
     }
 
     if (request.method === "POST") {
@@ -74,9 +74,9 @@ export async function handleAuthorize(request: Request, env: OAuthEnv): Promise<
       const { redirectTo } = await oauth.completeAuthorization({
         request: approved.request,
         userId: String(user.id),
-        metadata: { label: user.username },
+        metadata: { label: user.email },
         scope: scope.length ? scope : ["finish-it"],
-        props: { userId: user.id, username: user.username },
+        props: { userId: user.id, email: user.email },
       });
       approved.headers.set("Location", redirectTo);
       return new Response(null, { status: 302, headers: approved.headers });

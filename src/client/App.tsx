@@ -45,7 +45,7 @@ export function App() {
 
   const projectMatch = path.match(/^\/p\/([\w-]+)$/);
   return (
-    <Layout username={state.user.username} onLogout={logout}>
+    <Layout email={state.user.email} onLogout={logout}>
       {projectMatch ? (
         <ProjectPage id={projectMatch[1]} />
       ) : path === "/claude" ? (

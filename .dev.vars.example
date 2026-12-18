@@ -1,2 +1,4 @@
 # Copier en .dev.vars pour le dev local
 MCP_RESOURCE=http://localhost:8787/mcp
+# Facultatif en local : sans clé, le code s'affiche dans la console de wrangler
+# RESEND_API_KEY=re_...

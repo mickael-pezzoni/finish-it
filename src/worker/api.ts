@@ -3,8 +3,10 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { z, ZodError } from "zod";
 import {
-  checkCredentials,
+  consumeLoginCode,
   createOwner,
+  getOwner,
+  issueLoginCode,
   createSession,
   deleteSession,
   getSessionUser,
@@ -13,15 +15,14 @@ import {
   SESSION_MAX_AGE,
 } from "./auth";
 import { getDb, type Db } from "./db";
+import { sendLoginCode } from "./mail";
 import * as data from "./data";
 
-type Vars = { db: Db; user: { id: number; username: string } };
+type Vars = { db: Db; user: { id: number; email: string } };
 export const api = new Hono<{ Bindings: Env; Variables: Vars }>().basePath("/api");
 
-const credentials = z.object({
-  username: z.string().trim().min(1).max(64),
-  password: z.string().min(10, "Le mot de passe doit faire au moins 10 caractères.").max(200),
-});
+const emailBody = z.object({ email: z.string().trim().toLowerCase().email("Adresse mail invalide.").max(254) });
+const verifyBody = emailBody.extend({ code: z.string().trim().regex(/^\d{6}$/, "Le code fait 6 chiffres.") });
 
 api.use(csrf());
 // Refuse toute requête d'écriture venant d'une autre origine (en plus du blocage CORS du navigateur).
@@ -58,23 +59,33 @@ api.get("/state", async (c) => {
   return c.json({ setupDone: await isSetupDone(db), user, mcpUrl: new URL("/mcp", c.req.url).toString() });
 });
 
-api.post("/setup", async (c) => {
+/** Envoie un code. Au premier lancement (aucun compte), n'importe quelle adresse peut le demander ;
+ *  ensuite seul le mail du compte en reçoit un (la réponse est la même dans tous les cas). */
+api.post("/code", async (c) => {
   const db = c.get("db");
-  const { username, password } = credentials.parse(await c.req.json());
-  if (!(await createOwner(db, username, password))) return c.json({ error: "Le compte existe déjà." }, 403);
-  await startSession(c, 1);
+  const { email } = emailBody.parse(await c.req.json());
+  const owner = await getOwner(db);
+  if (owner && owner.email !== email) return c.json({ ok: true });
+  const issued = await issueLoginCode(db, email);
+  if (!issued.ok) return c.json({ error: issued.error }, 429);
+  try {
+    await sendLoginCode(c.env, email, issued.code);
+  } catch (e) {
+    console.error(e);
+    return c.json({ error: "Impossible d'envoyer le mail pour le moment." }, 502);
+  }
   return c.json({ ok: true });
 });
 
-api.post("/login", async (c) => {
+/** Vérifie le code. Au premier lancement, crée l'unique compte avec cette adresse. */
+api.post("/verify", async (c) => {
   const db = c.get("db");
-  const { username, password } = z.object({ username: z.string(), password: z.string() }).parse(await c.req.json());
-  const user = await checkCredentials(db, username.trim(), password);
-  if (!user) {
-    await new Promise((r) => setTimeout(r, 800)); // ralentit les essais en série
-    return c.json({ error: "Identifiants incorrects." }, 401);
-  }
-  await startSession(c, user.id);
+  const { email, code } = verifyBody.parse(await c.req.json());
+  if (!(await consumeLoginCode(db, email, code))) return c.json({ error: "Code incorrect ou expiré." }, 401);
+  const owner = await getOwner(db);
+  if (!owner && !(await createOwner(db, email))) return c.json({ error: "Le compte existe déjà." }, 403);
+  if (owner && owner.email !== email) return c.json({ error: "Code incorrect ou expiré." }, 401);
+  await startSession(c, 1);
   return c.json({ ok: true });
 });
 

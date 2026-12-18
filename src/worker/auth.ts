@@ -1,64 +1,82 @@
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, desc, eq, gt, lt } from "drizzle-orm";
 import type { Db } from "./db";
-import { sessions, users } from "./schema";
+import { loginCodes, sessions, users } from "./schema";
 
-const PBKDF2_ITERATIONS = 100_000; // maximum accepté par Workers
 const SESSION_DAYS = 30;
 export const SESSION_COOKIE = "__Host-finish-it-session";
 export const SESSION_MAX_AGE = SESSION_DAYS * 24 * 3600;
 
+const CODE_TTL_MS = 10 * 60 * 1000; // un code vaut 10 minutes
+const CODE_MAX_ATTEMPTS = 5; // essais par code
+const CODE_COOLDOWN_MS = 60 * 1000; // un envoi par minute
+const CODE_MAX_PER_HOUR = 5;
+
 const enc = new TextEncoder();
 const toB64 = (buf: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(buf as ArrayBuffer)));
-const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-
-async function pbkdf2(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
-}
-
-export async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const hash = await pbkdf2(password, salt, PBKDF2_ITERATIONS);
-  return `pbkdf2$${PBKDF2_ITERATIONS}$${toB64(salt)}$${toB64(hash)}`;
-}
-
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [algo, iter, salt, hash] = stored.split("$");
-  if (algo !== "pbkdf2") return false;
-  const actual = new Uint8Array(await pbkdf2(password, fromB64(salt), Number(iter)));
-  const expected = fromB64(hash);
-  if (actual.length !== expected.length) return false;
-  let diff = 0;
-  for (let i = 0; i < actual.length; i++) diff |= actual[i] ^ expected[i];
-  return diff === 0;
-}
 
 async function sha256(value: string) {
   return toB64(await crypto.subtle.digest("SHA-256", enc.encode(value)));
 }
 
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+export async function getOwner(db: Db) {
+  const [user] = await db.select().from(users).where(eq(users.id, 1));
+  return user ?? null;
+}
+
 export async function isSetupDone(db: Db) {
-  const row = await db.select({ id: users.id }).from(users).limit(1);
-  return row.length > 0;
+  return (await getOwner(db)) !== null;
 }
 
 /** Crée l'unique compte. Renvoie false si un compte existe déjà (id forcé à 1 : une 2e insertion échoue). */
-export async function createOwner(db: Db, username: string, password: string) {
-  const passwordHash = await hashPassword(password);
-  const res = await db
-    .insert(users)
-    .values({ id: 1, username, passwordHash })
-    .onConflictDoNothing()
-    .returning({ id: users.id });
+export async function createOwner(db: Db, email: string) {
+  const res = await db.insert(users).values({ id: 1, email }).onConflictDoNothing().returning({ id: users.id });
   return res.length === 1;
 }
 
-export async function checkCredentials(db: Db, username: string, password: string) {
-  const [user] = await db.select().from(users).where(eq(users.id, 1));
-  // On vérifie toujours un hash pour ne pas révéler l'existence du compte par le temps de réponse.
-  const ok = await verifyPassword(password, user?.passwordHash ?? "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAA");
-  return ok && user && user.username === username ? user : null;
+export type CodeRequest = { ok: true; code: string } | { ok: false; error: string };
+
+/** Génère un code à 6 chiffres pour cet email, en limitant la fréquence des envois. */
+export async function issueLoginCode(db: Db, email: string): Promise<CodeRequest> {
+  const now = Date.now();
+  await db.delete(loginCodes).where(lt(loginCodes.createdAt, new Date(now - 3600_000)));
+  const recent = await db
+    .select({ createdAt: loginCodes.createdAt })
+    .from(loginCodes)
+    .where(eq(loginCodes.email, email))
+    .orderBy(desc(loginCodes.createdAt));
+  if (recent.length >= CODE_MAX_PER_HOUR) return { ok: false, error: "Trop de codes demandés. Réessaie dans une heure." };
+  if (recent[0] && now - recent[0].createdAt.getTime() < CODE_COOLDOWN_MS)
+    return { ok: false, error: "Un code vient d'être envoyé. Attends une minute avant d'en redemander un." };
+  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000;
+  const code = n.toString().padStart(6, "0");
+  // Un seul code valide à la fois : les précédents sont invalidés (mais gardés pour le compteur).
+  await db.update(loginCodes).set({ expiresAt: new Date(0) }).where(eq(loginCodes.email, email));
+  await db.insert(loginCodes).values({
+    email,
+    codeHash: await sha256(`${email}:${code}`),
+    expiresAt: new Date(now + CODE_TTL_MS),
+  });
+  return { ok: true, code };
+}
+
+/** Vérifie un code : 5 essais maximum, usage unique. */
+export async function consumeLoginCode(db: Db, email: string, code: string) {
+  const [row] = await db
+    .select()
+    .from(loginCodes)
+    .where(and(eq(loginCodes.email, email), gt(loginCodes.expiresAt, new Date())))
+    .orderBy(desc(loginCodes.createdAt))
+    .limit(1);
+  if (!row || row.attempts >= CODE_MAX_ATTEMPTS) return false;
+  if (row.codeHash !== (await sha256(`${email}:${code.replace(/\s/g, "")}`))) {
+    await db.update(loginCodes).set({ attempts: row.attempts + 1 }).where(eq(loginCodes.id, row.id));
+    return false;
+  }
+  await db.update(loginCodes).set({ expiresAt: new Date(0) }).where(eq(loginCodes.id, row.id));
+  return true;
 }
 
 export async function createSession(db: Db, userId: number) {
@@ -75,7 +93,7 @@ export async function createSession(db: Db, userId: number) {
 export async function getSessionUser(db: Db, token: string | undefined) {
   if (!token) return null;
   const [row] = await db
-    .select({ id: users.id, username: users.username })
+    .select({ id: users.id, email: users.email })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.tokenHash, await sha256(token)), gt(sessions.expiresAt, new Date())));

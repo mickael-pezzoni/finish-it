@@ -6,8 +6,17 @@ const now = sql`(unixepoch() * 1000)`;
 /** Un seul compte possible : la clé primaire est forcée à 1. */
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey(),
-  username: text("username").notNull(),
-  passwordHash: text("password_hash").notNull(),
+  email: text("email").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
+});
+
+/** Codes de connexion à usage unique envoyés par mail (stockés hachés). */
+export const loginCodes = sqliteTable("login_codes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  email: text("email").notNull(),
+  codeHash: text("code_hash").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
 });
 

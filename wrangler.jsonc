@@ -18,7 +18,9 @@
     { "binding": "OAUTH_KV", "id": "0a131ea797d94870a80fa0485c631c7c" }
   ],
   "vars": {
-    "MCP_RESOURCE": "https://finish-it.pezzoni-mickael.workers.dev/mcp"
+    "MCP_RESOURCE": "https://finish-it.pezzoni-mickael.workers.dev/mcp",
+    // Sans domaine vérifié chez Resend, seul onboarding@resend.dev peut envoyer (et uniquement vers le mail du compte Resend).
+    "MAIL_FROM": "Finish it <onboarding@resend.dev>"
   },
   "observability": { "enabled": true }
 }

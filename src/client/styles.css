@@ -146,3 +146,4 @@ label .muted { font-weight: 400; }
 .copy-row { display: flex; gap: 10px; align-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 8px 8px 12px; }
 .copy-row code { flex: 1; overflow-wrap: anywhere; font-size: 14px; }
 .steps { padding-left: 20px; display: grid; gap: 8px; margin: 18px 0; }
+.otp { font-size: 24px; letter-spacing: 8px; text-align: center; font-variant-numeric: tabular-nums; }

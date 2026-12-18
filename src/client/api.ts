@@ -18,7 +18,7 @@ export type Project = {
 };
 export type ProjectSummary = Project & { taskCount: number; doneCount: number; doingCount: number };
 export type ProjectDetail = Project & { tasks: Task[] };
-export type AppState = { setupDone: boolean; user: { id: number; username: string } | null; mcpUrl: string };
+export type AppState = { setupDone: boolean; user: { id: number; email: string } | null; mcpUrl: string };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -40,8 +40,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   state: () => request<AppState>("GET", "/state"),
-  setup: (username: string, password: string) => request("POST", "/setup", { username, password }),
-  login: (username: string, password: string) => request("POST", "/login", { username, password }),
+  sendCode: (email: string) => request("POST", "/code", { email }),
+  verify: (email: string, code: string) => request("POST", "/verify", { email, code }),
   logout: () => request("POST", "/logout"),
   projects: (archived = false) => request<ProjectSummary[]>("GET", `/projects${archived ? "?archived=1" : ""}`),
   project: (id: string) => request<ProjectDetail>("GET", `/projects/${id}`),
