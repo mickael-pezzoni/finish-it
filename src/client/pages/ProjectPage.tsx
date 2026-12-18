@@ -20,6 +20,11 @@ export function ProjectPage({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("open");
   const [editing, setEditing] = useState(false);
+  const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("finish-it-view") === "board" ? "board" : "list"));
+  const chooseView = (v: "list" | "board") => {
+    setView(v);
+    localStorage.setItem("finish-it-view", v);
+  };
 
   useEffect(() => {
     api.project(id).then(setProject, (e) => setError(e.message));
@@ -55,7 +60,7 @@ export function ProjectPage({ id }: { id: string }) {
   const doing = tasks.filter((t) => t.status === "doing").length;
 
   return (
-    <div className="narrow">
+    <div className={view === "board" ? "wide" : "narrow"}>
       <a className="back" {...linkProps("/")}>← Projets</a>
       {editing ? (
         <EditProject project={project} onClose={(p) => { if (p) setProject({ ...project, ...p }); setEditing(false); }} />
@@ -82,15 +87,27 @@ export function ProjectPage({ id }: { id: string }) {
         }}
       />
 
-      <div className="filters">
-        {FILTERS.map(([f, label]) => (
-          <button key={f} className={`chip${filter === f ? " on" : ""}`} onClick={() => setFilter(f)}>
-            {label}
-          </button>
-        ))}
+      <div className="view-bar">
+        {view === "list" ? (
+          <div className="filters">
+            {FILTERS.map(([f, label]) => (
+              <button key={f} className={`chip${filter === f ? " on" : ""}`} onClick={() => setFilter(f)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span />
+        )}
+        <div className="seg" role="group" aria-label="Affichage">
+          <button className={view === "list" ? "on" : ""} onClick={() => chooseView("list")}>Liste</button>
+          <button className={view === "board" ? "on" : ""} onClick={() => chooseView("board")}>Kanban</button>
+        </div>
       </div>
 
-      {visible.length === 0 ? (
+      {view === "board" ? (
+        <Board tasks={tasks} onStatus={(t, status) => updateTask(t, { status })} />
+      ) : visible.length === 0 ? (
         <p className="muted empty-tasks">{tasks.length === 0 ? "Aucune tâche. Ajoute la première ci-dessus." : "Rien ici."}</p>
       ) : (
         <ul className="tasks">
@@ -99,6 +116,54 @@ export function ProjectPage({ id }: { id: string }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+const COLUMNS: TaskStatus[] = ["todo", "doing", "done"];
+
+/** Kanban simple : une colonne par statut, on glisse une carte pour changer son statut. */
+function Board({ tasks, onStatus }: { tasks: Task[]; onStatus: (t: Task, status: TaskStatus) => void }) {
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overCol, setOverCol] = useState<TaskStatus | null>(null);
+  return (
+    <div className="board">
+      {COLUMNS.map((col) => {
+        const items = tasks.filter((t) => t.status === col);
+        return (
+          <section
+            key={col}
+            className={`column ${col}${overCol === col ? " over" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setOverCol(col); }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverCol(null); }}
+            onDrop={() => {
+              const t = tasks.find((x) => x.id === dragId);
+              if (t && t.status !== col) onStatus(t, col);
+              setDragId(null);
+              setOverCol(null);
+            }}
+          >
+            <h3>{STATUS_LABEL[col]} <span className="count">{items.length}</span></h3>
+            <div className="cards">
+              {items.map((t) => (
+                <div
+                  key={t.id}
+                  className={`kcard${dragId === t.id ? " dragging" : ""}`}
+                  draggable
+                  onDragStart={() => setDragId(t.id)}
+                  onDragEnd={() => { setDragId(null); setOverCol(null); }}
+                >
+                  <span>{t.title}</span>
+                  {col !== "done" && (
+                    <button className="ghost small" title={`Passer en « ${STATUS_LABEL[NEXT_STATUS[col]]} »`} onClick={() => onStatus(t, NEXT_STATUS[col])}>→</button>
+                  )}
+                </div>
+              ))}
+              {items.length === 0 && <p className="muted small-text empty-col">Rien ici</p>}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }
