@@ -20,7 +20,7 @@
   "vars": {
     "MCP_RESOURCE": "https://finish-it.pezzoni-mickael.workers.dev/mcp",
     // Doit être une adresse du domaine vérifié chez Resend.
-    "MAIL_FROM": "Finish it <noreply@destinny.org>"
+    "MAIL_FROM": "Finish it <noreply@mail.destinny.org>"
   },
   "observability": { "enabled": true }
 }

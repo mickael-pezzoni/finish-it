@@ -44,7 +44,7 @@ npm run deploy
 - `POST /api/verify {email, code}` ouvre la session. Au premier lancement, il crée l'unique compte (`users.id` forcé à 1).
 - Ensuite seul le mail du compte reçoit un code (la réponse est identique pour les autres adresses).
 - Secret à définir sur le Worker : `RESEND_API_KEY` (`npx wrangler secret put RESEND_API_KEY` ou tableau de bord Cloudflare).
-  `MAIL_FROM` (wrangler.jsonc) doit être une adresse du domaine vérifié chez Resend (`destinny.org`).
+  `MAIL_FROM` (wrangler.jsonc) doit être une adresse du domaine vérifié chez Resend (`mail.destinny.org`).
 - En local sans clé, le code s'affiche dans la console de `wrangler dev`.
 - Pour changer d'adresse : `DELETE FROM users;` dans D1, puis recréer le compte depuis l'app.
 
