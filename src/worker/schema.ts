@@ -33,6 +33,8 @@ export const projects = sqliteTable("projects", {
   repoUrl: text("repo_url"),
   /** Clé de l'objet R2 du logo (ex. logos/<projet>/<aléa>.png), null si pas de logo. */
   logoKey: text("logo_key"),
+  /** Liens du projet (prod, preview, etc.), stockés en JSON. */
+  links: text("links", { mode: "json" }).$type<ProjectLink[]>().notNull().default([]),
   archived: integer("archived", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
@@ -57,5 +59,6 @@ export const tasks = sqliteTable(
   (t) => [index("tasks_project_idx").on(t.projectId, t.position)],
 );
 
+export type ProjectLink = { label: string; url: string };
 export type Project = typeof projects.$inferSelect;
 export type Task = typeof tasks.$inferSelect;

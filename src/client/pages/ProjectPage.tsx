@@ -3,6 +3,8 @@ import { api, type ProjectDetail, type Task, type TaskStatus } from "../api";
 import { Progress } from "../components/Progress";
 import { RepoLink } from "../components/RepoLink";
 import { Logo } from "../components/Logo";
+import { Links, LinksEditor } from "../components/LinksEditor";
+import type { ProjectLink } from "../api";
 import { linkProps, navigate } from "../router";
 
 const STATUS_LABEL: Record<TaskStatus, string> = { todo: "À faire", doing: "En cours", done: "Fait" };
@@ -99,6 +101,7 @@ export function ProjectPage({ id }: { id: string }) {
               <Progress done={done} doing={doing} total={tasks.length} />
             </div>
           </div>
+          <Links links={project.links} />
         </>
       )}
 
@@ -272,6 +275,7 @@ function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [repo, setRepo] = useState(project.repoUrl ?? "");
+  const [links, setLinks] = useState<ProjectLink[]>(project.links ?? []);
   const [error, setError] = useState<string | null>(null);
   const [logoKey, setLogoKey] = useState(project.logoKey);
   const [uploading, setUploading] = useState(false);
@@ -297,7 +301,12 @@ function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const p = await api.updateProject(project.id, { name, description, repoUrl: repo.trim() || null });
+      const p = await api.updateProject(project.id, {
+        name,
+        description,
+        repoUrl: repo.trim() || null,
+        links: links.filter((l) => l.url.trim()),
+      });
       onClose({ ...p, logoKey });
     } catch (err) {
       setError((err as Error).message);
@@ -329,6 +338,7 @@ function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p
         Repo GitHub <span className="muted">(vide = sans repo)</span>
         <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/repo" />
       </label>
+      <LinksEditor value={links} onChange={setLinks} />
       {error && <p className="error">{error}</p>}
       <div className="row-between">
         <div className="row">

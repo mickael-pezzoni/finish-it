@@ -3,6 +3,8 @@ import { api, type ProjectSummary } from "../api";
 import { Progress } from "../components/Progress";
 import { RepoLink } from "../components/RepoLink";
 import { Logo } from "../components/Logo";
+import { Links, LinksEditor } from "../components/LinksEditor";
+import type { ProjectLink } from "../api";
 import { linkProps, navigate } from "../router";
 
 export function ProjectsPage() {
@@ -52,6 +54,7 @@ export function ProjectsPage() {
                 </span>
               </div>
               <Progress done={p.doneCount} doing={p.doingCount} total={p.taskCount} />
+              <Links links={p.links} />
             </a>
           ))}
         </div>
@@ -65,12 +68,18 @@ function NewProject({ onCancel }: { onCancel: () => void }) {
   const [description, setDescription] = useState("");
   const [repo, setRepo] = useState("");
   const [logo, setLogo] = useState<File | null>(null);
+  const [links, setLinks] = useState<ProjectLink[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const p = await api.createProject({ name, description, repoUrl: repo.trim() || null });
+      const p = await api.createProject({
+        name,
+        description,
+        repoUrl: repo.trim() || null,
+        links: links.filter((l) => l.url.trim()),
+      });
       // Le projet existe déjà : si le logo échoue, on ne bloque pas, il pourra l'ajouter depuis « Modifier ».
       if (logo) await api.uploadLogo(p.id, logo).catch(() => {});
       navigate(`/p/${p.id}`);
@@ -98,6 +107,7 @@ function NewProject({ onCancel }: { onCancel: () => void }) {
         Logo <span className="muted">(facultatif)</span>
         <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => setLogo(e.target.files?.[0] ?? null)} />
       </label>
+      <LinksEditor value={links} onChange={setLinks} />
       {error && <p className="error">{error}</p>}
       <div className="row-end">
         <button type="button" className="ghost" onClick={onCancel}>Annuler</button>

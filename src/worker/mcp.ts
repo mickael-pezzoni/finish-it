@@ -71,10 +71,14 @@ function createServer() {
         name: z.string(),
         description: z.string().optional(),
         repo: z.string().optional().describe("Repo GitHub : owner/repo ou URL"),
+        links: z
+          .array(z.object({ label: z.string().optional().describe("Libellé, ex. Prod ou Preview"), url: z.string().describe("URL (http/https)") }))
+          .optional()
+          .describe("Liens du projet (prod, preview, démo...). Remplace la liste existante"),
       }),
     },
-    safe(async ({ name, description, repo }, db) =>
-      ok(await data.createProject(db, { name, description, repoUrl: repo ?? null })),
+    safe(async ({ name, description, repo, links }, db) =>
+      ok(await data.createProject(db, { name, description, repoUrl: repo ?? null, links })),
     ),
   );
 
@@ -87,14 +91,18 @@ function createServer() {
         name: z.string().optional(),
         description: z.string().optional(),
         repo: z.string().nullable().optional(),
+        links: z
+          .array(z.object({ label: z.string().optional().describe("Libellé, ex. Prod ou Preview"), url: z.string().describe("URL (http/https)") }))
+          .optional()
+          .describe("Liens du projet (prod, preview, démo...). Remplace la liste existante"),
         archived: z.boolean().optional(),
       }),
       annotations: { idempotentHint: true },
     },
-    safe(async ({ project, name, description, repo, archived }, db) => {
+    safe(async ({ project, name, description, repo, links, archived }, db) => {
       const p = await resolveProject(db, project);
       if (!p) return fail(`Projet introuvable : ${project}`);
-      return ok(await data.updateProject(db, p.id, { name, description, repoUrl: repo, archived }));
+      return ok(await data.updateProject(db, p.id, { name, description, repoUrl: repo, links, archived }));
     }),
   );
 

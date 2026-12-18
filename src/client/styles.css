@@ -210,3 +210,15 @@ img.logo { border: 1px solid var(--border); object-fit: contain; }
 .file-btn { display: inline-block; cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 14px; font-weight: 500; background: var(--surface); }
 .file-btn:hover { border-color: var(--muted); }
 .side-projects .logo { margin: -2px 0; }
+
+/* Liens de projet */
+.links-editor { display: grid; gap: 8px; }
+.field-label { font-size: 14px; font-weight: 500; }
+.link-row { display: flex; gap: 8px; }
+.link-row .link-label { flex: 0 0 34%; }
+.link-row .link-url { flex: 1; }
+.add-link { justify-self: start; }
+.links-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.link-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); background: var(--surface); }
+.link-chip:hover { color: var(--text); border-color: var(--muted); }
+.project-card .links-list { margin-top: 2px; }

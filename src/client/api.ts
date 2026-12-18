@@ -8,12 +8,14 @@ export type Task = {
   position: number;
   completedAt: string | null;
 };
+export type ProjectLink = { label: string; url: string };
 export type Project = {
   id: string;
   name: string;
   description: string;
   repoUrl: string | null;
   logoKey: string | null;
+  links: ProjectLink[];
   archived: boolean;
   updatedAt: string;
 };
@@ -62,9 +64,9 @@ export const api = {
   logout: () => request("POST", "/logout"),
   projects: (archived = false) => request<ProjectSummary[]>("GET", `/projects${archived ? "?archived=1" : ""}`),
   project: (id: string) => request<ProjectDetail>("GET", `/projects/${id}`),
-  createProject: (p: { name: string; description?: string; repoUrl?: string | null }) =>
+  createProject: (p: { name: string; description?: string; repoUrl?: string | null; links?: ProjectLink[] }) =>
     request<Project>("POST", "/projects", p),
-  updateProject: (id: string, p: Partial<Pick<Project, "name" | "description" | "repoUrl" | "archived">>) =>
+  updateProject: (id: string, p: Partial<Pick<Project, "name" | "description" | "repoUrl" | "links" | "archived">>) =>
     request<Project>("PATCH", `/projects/${id}`, p),
   deleteProject: (id: string) => request("DELETE", `/projects/${id}`),
   uploadLogo: async (id: string, file: File) => {

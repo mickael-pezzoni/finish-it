@@ -33,15 +33,41 @@ export function normalizeRepo(value: string): string | null {
   }
 }
 
+const linkUrl = z.string().trim().min(1).max(500).transform((v, ctx) => {
+  try {
+    const u = new URL(v.includes("://") ? v : `https://${v}`);
+    if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error();
+    return u.toString();
+  } catch {
+    ctx.addIssue({ code: "custom", message: `Lien invalide : ${v}` });
+    return z.NEVER;
+  }
+});
+
+/** Liste de liens du projet (prod, preview...). Libellé optionnel : à défaut, le domaine du lien. */
+export const linksSchema = z
+  .array(
+    z.object({
+      label: z.string().trim().max(60).optional().default(""),
+      url: linkUrl,
+    }),
+  )
+  .max(20)
+  .transform((links) =>
+    links.map((l) => ({ url: l.url, label: l.label || new URL(l.url).host.replace(/^www\./, "") })),
+  );
+
 export const projectInput = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(5000).optional().default(""),
   repoUrl: repoUrl.optional().default(null),
+  links: linksSchema.optional().default([]),
 });
 export const projectPatch = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().trim().max(5000).optional(),
   repoUrl: repoUrl.optional(),
+  links: linksSchema.optional(),
   archived: z.boolean().optional(),
 });
 export const taskInput = z.object({

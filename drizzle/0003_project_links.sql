@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `links` text DEFAULT '[]' NOT NULL;
