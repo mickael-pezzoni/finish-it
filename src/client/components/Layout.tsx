@@ -1,23 +1,41 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { api, type ProjectSummary } from "../api";
 import { linkProps, useLocation } from "../router";
 
 export function Layout({ email, onLogout, children }: { email: string; onLogout: () => void; children: ReactNode }) {
   const { path } = useLocation();
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  // Recharge la liste à chaque changement de page : elle reste à jour après une création ou un archivage.
+  useEffect(() => {
+    api.projects().then(setProjects, () => {});
+  }, [path]);
+
+  const current = path.match(/^\/p\/([\w-]+)$/)?.[1];
   return (
     <div className="shell">
-      <header className="topbar">
+      <aside className="sidebar">
         <a className="brand" {...linkProps("/")}>
           <span className="flag" aria-hidden>🏁</span> Finish it
         </a>
-        <nav>
-          <a className={path === "/" || path.startsWith("/p/") ? "active" : ""} {...linkProps("/")}>Projets</a>
+        <nav className="side-nav">
+          <a className={path === "/" ? "active" : ""} {...linkProps("/")}>Tous les projets</a>
           <a className={path === "/claude" ? "active" : ""} {...linkProps("/claude")}>Connecter Claude</a>
         </nav>
+        <div className="side-projects">
+          <div className="side-title">Projets</div>
+          {projects.map((p) => (
+            <a key={p.id} className={current === p.id ? "active" : ""} {...linkProps(`/p/${p.id}`)}>
+              <span className="dot" data-state={p.taskCount > 0 && p.doneCount === p.taskCount ? "done" : p.doingCount > 0 ? "doing" : "todo"} />
+              <span className="name">{p.name}</span>
+              <span className="muted small-text">{p.taskCount - p.doneCount || ""}</span>
+            </a>
+          ))}
+        </div>
         <div className="who">
-          <span className="muted">{email}</span>
+          <span className="muted" title={email}>{email}</span>
           <button className="ghost small" onClick={onLogout}>Déconnexion</button>
         </div>
-      </header>
+      </aside>
       <main className="content">{children}</main>
     </div>
   );

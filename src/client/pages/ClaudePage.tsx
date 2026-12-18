@@ -8,7 +8,7 @@ export function ClaudePage({ mcpUrl }: { mcpUrl: string }) {
     setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <div className="narrow">
+    <div className="readable">
       <h1>Connecter Claude</h1>
       <p className="muted">Claude accède à tes projets via un serveur MCP protégé par OAuth.</p>
       <div className="card">

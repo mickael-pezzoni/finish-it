@@ -59,25 +59,43 @@ export function ProjectPage({ id }: { id: string }) {
   const done = tasks.filter((t) => t.status === "done").length;
   const doing = tasks.filter((t) => t.status === "doing").length;
 
+  const todo = tasks.length - done - doing;
+
   return (
-    <div className={view === "board" ? "wide" : "narrow"}>
-      <a className="back" {...linkProps("/")}>← Projets</a>
+    <div className="project-page">
       {editing ? (
         <EditProject project={project} onClose={(p) => { if (p) setProject({ ...project, ...p }); setEditing(false); }} />
       ) : (
-        <div className="project-head">
-          <div className="project-title-row">
-            <h1>{project.name}</h1>
-            <button className="ghost small" onClick={() => setEditing(true)}>Modifier</button>
+        <>
+          <div className="project-top">
+            <div className="project-id">
+              <h1>{project.name}</h1>
+              <div className="meta">
+                {project.repoUrl ? <RepoLink url={project.repoUrl} /> : <span className="muted small-text">Sans repo</span>}
+                {project.archived && <span className="tag">Archivé</span>}
+              </div>
+            </div>
+            <div className="row">
+              <div className="seg" role="group" aria-label="Affichage">
+                <button className={view === "list" ? "on" : ""} onClick={() => chooseView("list")}>Liste</button>
+                <button className={view === "board" ? "on" : ""} onClick={() => chooseView("board")}>Kanban</button>
+              </div>
+              <button className="ghost small" onClick={() => setEditing(true)}>Modifier</button>
+            </div>
           </div>
-          {project.description && <p className="desc">{project.description}</p>}
-          <div className="meta">
-            {project.repoUrl ? <RepoLink url={project.repoUrl} /> : <span className="muted small-text">Sans repo</span>}
-            {project.archived && <span className="tag">Archivé</span>}
-            <span className="muted small-text">{done}/{tasks.length} faites</span>
+
+          <div className="overview">
+            <div className="tiles">
+              <div className="tile"><b>{todo}</b><span>À faire</span></div>
+              <div className="tile doing"><b>{doing}</b><span>En cours</span></div>
+              <div className="tile done"><b>{done}</b><span>Faites</span></div>
+            </div>
+            <div className="overview-main">
+              {project.description && <p className="desc">{project.description}</p>}
+              <Progress done={done} doing={doing} total={tasks.length} />
+            </div>
           </div>
-          <Progress done={done} doing={doing} total={tasks.length} />
-        </div>
+        </>
       )}
 
       <NewTask
@@ -87,8 +105,10 @@ export function ProjectPage({ id }: { id: string }) {
         }}
       />
 
-      <div className="view-bar">
-        {view === "list" ? (
+      {view === "board" ? (
+        <Board tasks={tasks} onStatus={(t, status) => updateTask(t, { status })} />
+      ) : (
+        <>
           <div className="filters">
             {FILTERS.map(([f, label]) => (
               <button key={f} className={`chip${filter === f ? " on" : ""}`} onClick={() => setFilter(f)}>
@@ -96,25 +116,16 @@ export function ProjectPage({ id }: { id: string }) {
               </button>
             ))}
           </div>
-        ) : (
-          <span />
-        )}
-        <div className="seg" role="group" aria-label="Affichage">
-          <button className={view === "list" ? "on" : ""} onClick={() => chooseView("list")}>Liste</button>
-          <button className={view === "board" ? "on" : ""} onClick={() => chooseView("board")}>Kanban</button>
-        </div>
-      </div>
-
-      {view === "board" ? (
-        <Board tasks={tasks} onStatus={(t, status) => updateTask(t, { status })} />
-      ) : visible.length === 0 ? (
-        <p className="muted empty-tasks">{tasks.length === 0 ? "Aucune tâche. Ajoute la première ci-dessus." : "Rien ici."}</p>
-      ) : (
-        <ul className="tasks">
-          {visible.map((t) => (
-            <TaskRow key={t.id} task={t} onUpdate={updateTask} onRemove={removeTask} onMove={move} />
-          ))}
-        </ul>
+          {visible.length === 0 ? (
+            <p className="muted empty-tasks">{tasks.length === 0 ? "Aucune tâche. Ajoute la première ci-dessus." : "Rien ici."}</p>
+          ) : (
+            <ul className="tasks">
+              {visible.map((t) => (
+                <TaskRow key={t.id} task={t} onUpdate={updateTask} onRemove={removeTask} onMove={move} />
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );
