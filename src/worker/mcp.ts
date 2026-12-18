@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { z, ZodError } from "zod";
 import { getDb, type Db } from "./db";
 import * as data from "./data";
+import { LogoError, removeLogo, storeLogoFromUrl } from "./logo";
 import { projects, TASK_STATUSES } from "./schema";
 
 const status = z.enum(TASK_STATUSES).describe("todo = à faire, doing = en cours, done = fait");
@@ -94,6 +95,47 @@ function createServer() {
       const p = await resolveProject(db, project);
       if (!p) return fail(`Projet introuvable : ${project}`);
       return ok(await data.updateProject(db, p.id, { name, description, repoUrl: repo, archived }));
+    }),
+  );
+
+  server.registerTool(
+    "set_project_logo",
+    {
+      description:
+        "Définit le logo (image illustrant le projet) à partir de l'URL d'une image publique (PNG, JPEG, WebP ou GIF, 1 Mo max). Le Worker la télécharge et la stocke.",
+      inputSchema: z.object({
+        project: z.string().describe("Id du projet, ou son nom exact"),
+        image_url: z.string().describe("URL publique de l'image à utiliser comme logo"),
+      }),
+    },
+    safe(async ({ project, image_url }, db) => {
+      const p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      try {
+        return ok(await storeLogoFromUrl(env, db, p.id, image_url));
+      } catch (e) {
+        if (e instanceof LogoError) return fail(e.message);
+        throw e;
+      }
+    }),
+  );
+
+  server.registerTool(
+    "remove_project_logo",
+    {
+      description: "Retire le logo d'un projet (le projet reprend sa pastille colorée par défaut).",
+      inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
+      annotations: { idempotentHint: true },
+    },
+    safe(async ({ project }, db) => {
+      const p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      try {
+        return ok(await removeLogo(env, db, p.id));
+      } catch (e) {
+        if (e instanceof LogoError) return fail(e.message);
+        throw e;
+      }
     }),
   );
 

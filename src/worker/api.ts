@@ -19,6 +19,7 @@ import { sendLoginCode } from "./mail";
 import * as data from "./data";
 import { projects } from "./schema";
 import { eq } from "drizzle-orm";
+import { LogoError, LOGO_MAX_BYTES, removeLogo, storeLogo } from "./logo";
 
 type Vars = { db: Db; user: { id: number; email: string } };
 export const api = new Hono<{ Bindings: Env; Variables: Vars }>().basePath("/api");
@@ -127,8 +128,10 @@ api.delete("/projects/:id", async (c) => {
 });
 
 // Logos : stockés dans un bucket R2 privé, servis uniquement par ce Worker aux utilisateurs connectés.
-const LOGO_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
-const LOGO_MAX_BYTES = 1024 * 1024;
+const onLogoError = (c: any, e: unknown) => {
+  if (e instanceof LogoError) return c.json({ error: e.message }, e.status);
+  throw e;
+};
 
 api.get("/projects/:id/logo", async (c) => {
   const [row] = await c.get("db").select({ logoKey: projects.logoKey }).from(projects).where(eq(projects.id, c.req.param("id")));
@@ -146,34 +149,22 @@ api.get("/projects/:id/logo", async (c) => {
 });
 
 api.put("/projects/:id/logo", async (c) => {
-  const db = c.get("db");
-  const id = c.req.param("id");
-  const type = (c.req.header("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
-  const ext = LOGO_TYPES[type];
-  if (!ext) return c.json({ error: "Format non géré : utilise PNG, JPEG, WebP ou GIF." }, 415);
   const declared = Number(c.req.header("Content-Length") ?? 0);
   if (declared > LOGO_MAX_BYTES) return c.json({ error: "Logo trop lourd (1 Mo maximum)." }, 413);
-  const bytes = await c.req.arrayBuffer();
-  if (bytes.byteLength === 0) return c.json({ error: "Fichier vide." }, 400);
-  if (bytes.byteLength > LOGO_MAX_BYTES) return c.json({ error: "Logo trop lourd (1 Mo maximum)." }, 413);
-  const [project] = await db.select({ logoKey: projects.logoKey }).from(projects).where(eq(projects.id, id));
-  if (!project) return c.json({ error: "Projet introuvable" }, 404);
-
-  const key = `logos/${id}/${crypto.randomUUID()}.${ext}`;
-  await c.env.LOGOS.put(key, bytes, { httpMetadata: { contentType: type } });
-  const updated = await data.updateProject(db, id, {}, { logoKey: key });
-  if (project.logoKey) await c.env.LOGOS.delete(project.logoKey);
-  return c.json(updated);
+  try {
+    const bytes = await c.req.arrayBuffer();
+    return c.json(await storeLogo(c.env, c.get("db"), c.req.param("id"), bytes, c.req.header("Content-Type") ?? ""));
+  } catch (e) {
+    return onLogoError(c, e);
+  }
 });
 
 api.delete("/projects/:id/logo", async (c) => {
-  const db = c.get("db");
-  const id = c.req.param("id");
-  const [project] = await db.select({ logoKey: projects.logoKey }).from(projects).where(eq(projects.id, id));
-  if (!project) return c.json({ error: "Projet introuvable" }, 404);
-  const updated = await data.updateProject(db, id, {}, { logoKey: null });
-  if (project.logoKey) await c.env.LOGOS.delete(project.logoKey);
-  return c.json(updated);
+  try {
+    return c.json(await removeLogo(c.env, c.get("db"), c.req.param("id")));
+  } catch (e) {
+    return onLogoError(c, e);
+  }
 });
 api.post("/projects/:id/tasks", async (c) => {
   const task = await data.addTask(c.get("db"), c.req.param("id"), await c.req.json());

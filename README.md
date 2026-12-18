@@ -37,9 +37,12 @@ npm run deploy
 
 ## Logos
 
+Un logo de démo est dans `assets/finish-it-logo.png` (damier façon ligne d'arrivée).
+
 Le bucket R2 est privé : les logos passent par `GET /api/projects/:id/logo` (session requise).
 `PUT` (PNG/JPEG/WebP/GIF, 1 Mo max) remplace le logo et supprime l'ancien objet ; `DELETE` le retire.
 La clé de l'objet est stockée dans `projects.logo_key`. Le navigateur réduit l'image à 256 px (WebP) avant l'envoi.
+Côté MCP, l'outil `set_project_logo` prend une **URL d'image publique** : le Worker la télécharge et la range (même limites).
 
 ## Compte unique et connexion par code
 
