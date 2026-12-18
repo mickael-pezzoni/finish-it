@@ -2,9 +2,6 @@
 
 Suivi de projets perso : des projets (liés ou non à un repo GitHub), chacun avec sa liste de tâches.
 Un seul compte, créé au premier lancement, connexion sans mot de passe par code reçu par mail (Resend). Claude s'y connecte via un serveur MCP protégé par OAuth.
-
-**Prod :** https://finish-it.pezzoni-mickael.workers.dev · **MCP :** `https://finish-it.pezzoni-mickael.workers.dev/mcp`
-
 ## Stack
 
 - Cloudflare Worker unique : API [Hono](https://hono.dev), front React (Vite), serveur MCP
