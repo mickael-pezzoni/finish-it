@@ -41,16 +41,29 @@ const globe = (
 );
 
 /** Affiche les liens d'un projet comme des pastilles cliquables. */
-export function Links({ links }: { links: ProjectLink[] }) {
+function host(url: string) {
+  try { return new URL(url).host.replace(/^www\./, ""); } catch { return url; }
+}
+
+export function Links({ links, compact }: { links: ProjectLink[]; compact?: boolean }) {
   if (!links?.length) return null;
+  if (compact) {
+    return <span className="links-count">{globe}{links.length} lien{links.length > 1 ? "s" : ""}</span>;
+  }
   return (
-    <div className="links-list">
-      {links.map((l, i) => (
-        <a key={i} className="link-chip" href={l.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-          {globe}
-          {l.label}
-        </a>
-      ))}
-    </div>
+    <section className="links-section">
+      <h3>Liens</h3>
+      <ul>
+        {links.map((l, i) => (
+          <li key={i}>
+            <a href={l.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+              {globe}
+              <span className="ll">{l.label}</span>
+              <span className="lh">{host(l.url)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

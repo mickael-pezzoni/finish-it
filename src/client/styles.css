@@ -224,3 +224,13 @@ img.logo { border: 1px solid var(--border); object-fit: contain; }
 .project-card .links-list { margin-top: 2px; }
 .project-page > .links-list { margin: 14px 0 18px; padding: 2px 0; }
 .link-chip { line-height: 1.5; white-space: nowrap; }
+.project-page > .links-list { margin: 0; padding: 0; }
+.links-section { margin: 0 0 22px; }
+.links-section h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
+.links-section ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.links-section li + li { border-top: 1px solid var(--border); }
+.links-section a { display: flex; align-items: center; gap: 10px; padding: 9px 14px; color: var(--text); }
+.links-section a:hover { background: rgba(127,127,127,.1); }
+.links-section .ll { font-weight: 500; }
+.links-section .lh { margin-left: auto; color: var(--muted); font-size: 13px; }
+.links-count { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }

@@ -54,7 +54,7 @@ export function ProjectsPage() {
                 </span>
               </div>
               <Progress done={p.doneCount} doing={p.doingCount} total={p.taskCount} />
-              <Links links={p.links} />
+              <Links links={p.links} compact />
             </a>
           ))}
         </div>
