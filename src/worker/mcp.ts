@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers";
 import { z, ZodError } from "zod";
 import { getDb, type Db } from "./db";
 import * as data from "./data";
-import { LogoError, removeLogo, storeLogoFromUrl } from "./logo";
+import { LogoError, removeLogo, storeLogoFromBase64, storeLogoFromUrl } from "./logo";
 import { projects, TASK_STATUSES } from "./schema";
 
 const status = z.enum(TASK_STATUSES).describe("todo = à faire, doing = en cours, done = fait");
@@ -102,17 +102,28 @@ function createServer() {
     "set_project_logo",
     {
       description:
-        "Définit le logo (image illustrant le projet) à partir de l'URL d'une image publique (PNG, JPEG, WebP ou GIF, 1 Mo max). Le Worker la télécharge et la stocke.",
+        "Définit le logo (image illustrant le projet), PNG, JPEG, WebP ou GIF, 1 Mo max. " +
+        "Donne soit image_url (URL publique, le Worker la télécharge), soit image_base64 (le fichier lui-même encodé en base64, " +
+        "ou une data URL) quand l'image n'est pas accessible publiquement.",
       inputSchema: z.object({
         project: z.string().describe("Id du projet, ou son nom exact"),
-        image_url: z.string().describe("URL publique de l'image à utiliser comme logo"),
+        image_url: z.string().optional().describe("URL publique de l'image à utiliser comme logo"),
+        image_base64: z
+          .string()
+          .optional()
+          .describe("Contenu du fichier image encodé en base64 (ou data URL data:image/...;base64,...). Le format est détecté automatiquement."),
       }),
     },
-    safe(async ({ project, image_url }, db) => {
+    safe(async ({ project, image_url, image_base64 }, db) => {
+      if (!image_url === !image_base64) return fail("Donne soit image_url, soit image_base64 (un seul des deux).");
       const p = await resolveProject(db, project);
       if (!p) return fail(`Projet introuvable : ${project}`);
       try {
-        return ok(await storeLogoFromUrl(env, db, p.id, image_url));
+        return ok(
+          image_base64
+            ? await storeLogoFromBase64(env, db, p.id, image_base64)
+            : await storeLogoFromUrl(env, db, p.id, image_url!),
+        );
       } catch (e) {
         if (e instanceof LogoError) return fail(e.message);
         throw e;

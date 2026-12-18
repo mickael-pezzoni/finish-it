@@ -63,6 +63,41 @@ export async function storeLogoFromUrl(env: Env, db: Db, projectId: string, url:
   return storeLogo(env, db, projectId, bytes, res.headers.get("Content-Type")!);
 }
 
+/** Devine le format d'une image d'après ses premiers octets. */
+function sniffType(b: Uint8Array): string | null {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return "image/gif";
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50)
+    return "image/webp";
+  return null;
+}
+
+/**
+ * Range comme logo une image envoyée directement, encodée en base64
+ * (base64 brut ou data URL « data:image/png;base64,... »). Le format est déduit du contenu.
+ */
+export async function storeLogoFromBase64(env: Env, db: Db, projectId: string, input: string) {
+  let raw = input.trim();
+  const dataUrl = /^data:([^;,]*)(;base64)?,/i.exec(raw);
+  if (dataUrl) {
+    if (!dataUrl[2]) throw new LogoError("La data URL doit être encodée en base64.");
+    raw = raw.slice(dataUrl[0].length);
+  }
+  raw = raw.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (raw.length > Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 4) throw new LogoError("Logo trop lourd (1 Mo maximum).", 413);
+  let bytes: Uint8Array;
+  try {
+    const bin = atob(raw);
+    bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  } catch {
+    throw new LogoError("Base64 invalide.");
+  }
+  const type = sniffType(bytes);
+  if (!type) throw new LogoError("Le fichier n'est pas une image PNG, JPEG, WebP ou GIF.", 415);
+  return storeLogo(env, db, projectId, bytes.buffer as ArrayBuffer, type);
+}
+
 /** Retire le logo d'un projet et supprime l'objet R2. */
 export async function removeLogo(env: Env, db: Db, projectId: string) {
   const [project] = await db.select({ logoKey: projects.logoKey }).from(projects).where(eq(projects.id, projectId));
