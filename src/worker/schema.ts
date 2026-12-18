@@ -31,6 +31,8 @@ export const projects = sqliteTable("projects", {
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
   repoUrl: text("repo_url"),
+  /** Clé de l'objet R2 du logo (ex. logos/<projet>/<aléa>.png), null si pas de logo. */
+  logoKey: text("logo_key"),
   archived: integer("archived", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),

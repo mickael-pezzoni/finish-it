@@ -197,3 +197,16 @@ label .muted { font-weight: 400; }
 .project-page .column { min-height: 50vh; }
 .readable { max-width: 720px; }
 @media (max-width: 720px) { .project-page .board, .project-page .column { min-height: 0; } }
+
+/* Logos */
+.logo { display: inline-grid; place-items: center; flex: none; object-fit: cover; background: var(--surface); }
+.logo.fallback { color: #fff; font-weight: 700; }
+img.logo { border: 1px solid var(--border); object-fit: contain; }
+.project-card-head { align-items: center; justify-content: flex-start; }
+.project-card-head h2 { flex: 1; min-width: 0; }
+.project-id-row { display: flex; gap: 16px; align-items: center; }
+.logo-edit { display: flex; gap: 16px; align-items: center; }
+.logo-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.file-btn { display: inline-block; cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 14px; font-weight: 500; background: var(--surface); }
+.file-btn:hover { border-color: var(--muted); }
+.side-projects .logo { margin: -2px 0; }

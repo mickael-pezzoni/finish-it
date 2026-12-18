@@ -13,12 +13,29 @@ export type Project = {
   name: string;
   description: string;
   repoUrl: string | null;
+  logoKey: string | null;
   archived: boolean;
   updatedAt: string;
 };
 export type ProjectSummary = Project & { taskCount: number; doneCount: number; doingCount: number };
 export type ProjectDetail = Project & { tasks: Task[] };
 export type AppState = { setupDone: boolean; user: { id: number; email: string } | null; mcpUrl: string };
+
+export const logoUrl = (p: { id: string; logoKey: string | null }) =>
+  p.logoKey ? `/api/projects/${p.id}/logo?v=${encodeURIComponent(p.logoKey)}` : null;
+
+/** Réduit l'image à 256 px max et la convertit en WebP : léger, et le logo reste net partout. */
+export async function prepareLogo(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/webp", 0.9));
+  if (!blob) throw new Error("Impossible de lire cette image.");
+  return blob;
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -50,6 +67,16 @@ export const api = {
   updateProject: (id: string, p: Partial<Pick<Project, "name" | "description" | "repoUrl" | "archived">>) =>
     request<Project>("PATCH", `/projects/${id}`, p),
   deleteProject: (id: string) => request("DELETE", `/projects/${id}`),
+  uploadLogo: async (id: string, file: File) => {
+    const blob = await prepareLogo(file).catch(() => {
+      throw new Error("Image illisible : utilise un PNG, JPEG, WebP ou GIF.");
+    });
+    const res = await fetch(`/api/projects/${id}/logo`, { method: "PUT", headers: { "Content-Type": blob.type }, body: blob });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, (json as { error?: string }).error ?? `Erreur ${res.status}`);
+    return json as Project;
+  },
+  removeLogo: (id: string) => request<Project>("DELETE", `/projects/${id}/logo`),
   addTask: (projectId: string, t: { title: string; notes?: string; status?: TaskStatus }) =>
     request<Task>("POST", `/projects/${projectId}/tasks`, t),
   updateTask: (id: string, t: Partial<Pick<Task, "title" | "notes" | "status">>) => request<Task>("PATCH", `/tasks/${id}`, t),

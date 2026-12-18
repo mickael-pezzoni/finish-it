@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type ProjectDetail, type Task, type TaskStatus } from "../api";
 import { Progress } from "../components/Progress";
 import { RepoLink } from "../components/RepoLink";
+import { Logo } from "../components/Logo";
 import { linkProps, navigate } from "../router";
 
 const STATUS_LABEL: Record<TaskStatus, string> = { todo: "À faire", doing: "En cours", done: "Fait" };
@@ -68,11 +69,14 @@ export function ProjectPage({ id }: { id: string }) {
       ) : (
         <>
           <div className="project-top">
-            <div className="project-id">
-              <h1>{project.name}</h1>
-              <div className="meta">
-                {project.repoUrl ? <RepoLink url={project.repoUrl} /> : <span className="muted small-text">Sans repo</span>}
-                {project.archived && <span className="tag">Archivé</span>}
+            <div className="project-id-row">
+              <Logo project={project} size={56} />
+              <div className="project-id">
+                <h1>{project.name}</h1>
+                <div className="meta">
+                  {project.repoUrl ? <RepoLink url={project.repoUrl} /> : <span className="muted small-text">Sans repo</span>}
+                  {project.archived && <span className="tag">Archivé</span>}
+                </div>
               </div>
             </div>
             <div className="row">
@@ -269,14 +273,32 @@ function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p
   const [description, setDescription] = useState(project.description);
   const [repo, setRepo] = useState(project.repoUrl ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [logoKey, setLogoKey] = useState(project.logoKey);
+  const [uploading, setUploading] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => nameRef.current?.focus(), []);
+
+  const pickLogo = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    setUploading(true);
+    try {
+      setLogoKey((await api.uploadLogo(project.id, file)).logoKey);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  };
+  const dropLogo = async () => {
+    setLogoKey((await api.removeLogo(project.id)).logoKey);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
       const p = await api.updateProject(project.id, { name, description, repoUrl: repo.trim() || null });
-      onClose(p);
+      onClose({ ...p, logoKey });
     } catch (err) {
       setError((err as Error).message);
     }
@@ -290,6 +312,17 @@ function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p
 
   return (
     <form className="card edit-project" onSubmit={submit}>
+      <div className="logo-edit">
+        <Logo project={{ ...project, logoKey }} size={64} />
+        <div className="logo-actions">
+          <label className="file-btn">
+            {uploading ? "Envoi…" : logoKey ? "Changer le logo" : "Ajouter un logo"}
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden disabled={uploading} onChange={(e) => { pickLogo(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          {logoKey && <button type="button" className="ghost small" onClick={dropLogo}>Retirer</button>}
+          <span className="muted small-text">PNG, JPEG, WebP ou GIF</span>
+        </div>
+      </div>
       <label>Nom<input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} /></label>
       <label>Description<textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
       <label>

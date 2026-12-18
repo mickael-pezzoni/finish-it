@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type ProjectSummary } from "../api";
 import { linkProps, useLocation } from "../router";
+import { Logo } from "./Logo";
 
 export function Layout({ email, onLogout, children }: { email: string; onLogout: () => void; children: ReactNode }) {
   const { path } = useLocation();
@@ -25,7 +26,7 @@ export function Layout({ email, onLogout, children }: { email: string; onLogout:
           <div className="side-title">Projets</div>
           {projects.map((p) => (
             <a key={p.id} className={current === p.id ? "active" : ""} {...linkProps(`/p/${p.id}`)}>
-              <span className="dot" data-state={p.taskCount > 0 && p.doneCount === p.taskCount ? "done" : p.doingCount > 0 ? "doing" : "todo"} />
+              <Logo project={p} size={20} />
               <span className="name">{p.name}</span>
               <span className="muted small-text">{p.taskCount - p.doneCount || ""}</span>
             </a>

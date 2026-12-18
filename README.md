@@ -5,7 +5,7 @@ Un seul compte, créé au premier lancement, connexion sans mot de passe par cod
 ## Stack
 
 - Cloudflare Worker unique : API [Hono](https://hono.dev), front React (Vite), serveur MCP
-- D1 + [Drizzle](https://orm.drizzle.team) pour les données, KV (`OAUTH_KV`) pour les jetons OAuth
+- D1 + [Drizzle](https://orm.drizzle.team) pour les données, KV (`OAUTH_KV`) pour les jetons OAuth, R2 (`LOGOS`, bucket privé `finish-it`) pour les logos de projets
 - MCP : `agents/mcp` (`createMcpHandler`) + `@cloudflare/workers-oauth-provider` (DCR et CIMD)
 
 ## Structure
@@ -34,6 +34,12 @@ Après un changement de `src/worker/schema.ts` : `npm run db:generate`, puis `np
 ```sh
 npm run deploy
 ```
+
+## Logos
+
+Le bucket R2 est privé : les logos passent par `GET /api/projects/:id/logo` (session requise).
+`PUT` (PNG/JPEG/WebP/GIF, 1 Mo max) remplace le logo et supprime l'ancien objet ; `DELETE` le retire.
+La clé de l'objet est stockée dans `projects.logo_key`. Le navigateur réduit l'image à 256 px (WebP) avant l'envoi.
 
 ## Compte unique et connexion par code
 

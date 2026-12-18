@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `logo_key` text;

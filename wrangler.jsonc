@@ -14,6 +14,7 @@
       "migrations_dir": "drizzle"
     }
   ],
+  "r2_buckets": [{ "binding": "LOGOS", "bucket_name": "finish-it" }],
   "kv_namespaces": [
     { "binding": "OAUTH_KV", "id": "0a131ea797d94870a80fa0485c631c7c" }
   ],

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, type ProjectSummary } from "../api";
 import { Progress } from "../components/Progress";
 import { RepoLink } from "../components/RepoLink";
+import { Logo } from "../components/Logo";
 import { linkProps, navigate } from "../router";
 
 export function ProjectsPage() {
@@ -39,6 +40,7 @@ export function ProjectsPage() {
           {projects.map((p) => (
             <a key={p.id} className={`card project-card${p.archived ? " archived" : ""}`} {...linkProps(`/p/${p.id}`)}>
               <div className="project-card-head">
+                <Logo project={p} size={36} />
                 <h2>{p.name}</h2>
                 {p.archived && <span className="tag">Archivé</span>}
               </div>
@@ -62,12 +64,15 @@ function NewProject({ onCancel }: { onCancel: () => void }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repo, setRepo] = useState("");
+  const [logo, setLogo] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
       const p = await api.createProject({ name, description, repoUrl: repo.trim() || null });
+      // Le projet existe déjà : si le logo échoue, on ne bloque pas, il pourra l'ajouter depuis « Modifier ».
+      if (logo) await api.uploadLogo(p.id, logo).catch(() => {});
       navigate(`/p/${p.id}`);
     } catch (err) {
       setError((err as Error).message);
@@ -88,6 +93,10 @@ function NewProject({ onCancel }: { onCancel: () => void }) {
       <label>
         Repo GitHub <span className="muted">(facultatif : owner/repo ou URL)</span>
         <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="mickael-pezzoni/finish-it" />
+      </label>
+      <label>
+        Logo <span className="muted">(facultatif)</span>
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => setLogo(e.target.files?.[0] ?? null)} />
       </label>
       {error && <p className="error">{error}</p>}
       <div className="row-end">

@@ -87,11 +87,16 @@ export async function createProject(db: Db, input: z.input<typeof projectInput>)
   return row;
 }
 
-export async function updateProject(db: Db, id: string, patch: z.input<typeof projectPatch>) {
+export async function updateProject(
+  db: Db,
+  id: string,
+  patch: z.input<typeof projectPatch>,
+  internal: { logoKey?: string | null } = {},
+) {
   const data = projectPatch.parse(patch);
   const [row] = await db
     .update(projects)
-    .set({ ...data, updatedAt: new Date() })
+    .set({ ...data, ...internal, updatedAt: new Date() })
     .where(eq(projects.id, id))
     .returning();
   return row ?? null;
