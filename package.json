@@ -1,0 +1,47 @@
+{
+  "name": "finish-it",
+  "version": "1.0.0",
+  "description": "Suivi de projets perso : Cloudflare Workers + D1 + MCP",
+  "scripts": {
+    "dev": "npm run build && concurrently -k -n worker,vite \"wrangler dev\" \"vite\"",
+    "build": "vite build && node scripts/embed-assets.mjs",
+    "preview": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "cf-typegen": "wrangler types",
+    "typecheck": "npm run build && wrangler types && tsc",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply finish-it --local",
+    "db:migrate:remote": "wrangler d1 migrations apply finish-it --remote"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mickael-pezzoni/finish-it.git"
+  },
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/mickael-pezzoni/finish-it/issues"
+  },
+  "homepage": "https://github.com/mickael-pezzoni/finish-it#readme",
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "agents": "^0.37.1",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "wrangler": "^4.176.0"
+  },
+  "private": true,
+  "type": "module"
+}

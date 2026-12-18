@@ -1,0 +1,236 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, type ProjectDetail, type Task, type TaskStatus } from "../api";
+import { Progress } from "../components/Progress";
+import { RepoLink } from "../components/RepoLink";
+import { linkProps, navigate } from "../router";
+
+const STATUS_LABEL: Record<TaskStatus, string> = { todo: "À faire", doing: "En cours", done: "Fait" };
+const NEXT_STATUS: Record<TaskStatus, TaskStatus> = { todo: "doing", doing: "done", done: "todo" };
+type Filter = "all" | "open" | TaskStatus;
+const FILTERS: [Filter, string][] = [
+  ["open", "Restantes"],
+  ["all", "Toutes"],
+  ["todo", "À faire"],
+  ["doing", "En cours"],
+  ["done", "Faites"],
+];
+
+export function ProjectPage({ id }: { id: string }) {
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("open");
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    api.project(id).then(setProject, (e) => setError(e.message));
+  }, [id]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!project) return <p className="muted">Chargement…</p>;
+
+  const tasks = project.tasks;
+  const setTasks = (fn: (t: Task[]) => Task[]) => setProject((p) => (p ? { ...p, tasks: fn(p.tasks) } : p));
+  const run = (p: Promise<unknown>) => p.catch((e) => setError(e.message));
+
+  const updateTask = (task: Task, patch: Partial<Task>) => {
+    setTasks((ts) => ts.map((t) => (t.id === task.id ? { ...t, ...patch } : t)));
+    run(api.updateTask(task.id, patch));
+  };
+  const removeTask = (task: Task) => {
+    setTasks((ts) => ts.filter((t) => t.id !== task.id));
+    run(api.deleteTask(task.id));
+  };
+  const move = (dragId: string, overId: string) => {
+    if (dragId === overId) return;
+    const ids = tasks.map((t) => t.id);
+    const to = ids.indexOf(overId);
+    ids.splice(ids.indexOf(dragId), 1);
+    ids.splice(to, 0, dragId);
+    setTasks((ts) => ids.map((i) => ts.find((t) => t.id === i)!));
+    run(api.reorder(project.id, ids));
+  };
+
+  const visible = tasks.filter((t) => (filter === "all" ? true : filter === "open" ? t.status !== "done" : t.status === filter));
+  const done = tasks.filter((t) => t.status === "done").length;
+  const doing = tasks.filter((t) => t.status === "doing").length;
+
+  return (
+    <div className="narrow">
+      <a className="back" {...linkProps("/")}>← Projets</a>
+      {editing ? (
+        <EditProject project={project} onClose={(p) => { if (p) setProject({ ...project, ...p }); setEditing(false); }} />
+      ) : (
+        <div className="project-head">
+          <div className="project-title-row">
+            <h1>{project.name}</h1>
+            <button className="ghost small" onClick={() => setEditing(true)}>Modifier</button>
+          </div>
+          {project.description && <p className="desc">{project.description}</p>}
+          <div className="meta">
+            {project.repoUrl ? <RepoLink url={project.repoUrl} /> : <span className="muted small-text">Sans repo</span>}
+            {project.archived && <span className="tag">Archivé</span>}
+            <span className="muted small-text">{done}/{tasks.length} faites</span>
+          </div>
+          <Progress done={done} doing={doing} total={tasks.length} />
+        </div>
+      )}
+
+      <NewTask
+        onAdd={async (title) => {
+          const t = await api.addTask(project.id, { title });
+          setTasks((ts) => [...ts, t]);
+        }}
+      />
+
+      <div className="filters">
+        {FILTERS.map(([f, label]) => (
+          <button key={f} className={`chip${filter === f ? " on" : ""}`} onClick={() => setFilter(f)}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {visible.length === 0 ? (
+        <p className="muted empty-tasks">{tasks.length === 0 ? "Aucune tâche. Ajoute la première ci-dessus." : "Rien ici."}</p>
+      ) : (
+        <ul className="tasks">
+          {visible.map((t) => (
+            <TaskRow key={t.id} task={t} onUpdate={updateTask} onRemove={removeTask} onMove={move} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function NewTask({ onAdd }: { onAdd: (title: string) => Promise<void> }) {
+  const [title, setTitle] = useState("");
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const v = title.trim();
+    if (!v) return;
+    setTitle("");
+    await onAdd(v);
+  };
+  return (
+    <form className="new-task" onSubmit={submit}>
+      <input placeholder="Ajouter une tâche… (Entrée)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} />
+      <button className="primary" disabled={!title.trim()}>Ajouter</button>
+    </form>
+  );
+}
+
+let dragging: string | null = null;
+
+function TaskRow({
+  task,
+  onUpdate,
+  onRemove,
+  onMove,
+}: {
+  task: Task;
+  onUpdate: (t: Task, patch: Partial<Task>) => void;
+  onRemove: (t: Task) => void;
+  onMove: (dragId: string, overId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(task.title);
+  const [notes, setNotes] = useState(task.notes);
+  const [over, setOver] = useState(false);
+  useEffect(() => { setTitle(task.title); setNotes(task.notes); }, [task.title, task.notes]);
+
+  const save = () => {
+    const patch: Partial<Task> = {};
+    if (title.trim() && title.trim() !== task.title) patch.title = title.trim();
+    if (notes !== task.notes) patch.notes = notes;
+    if (Object.keys(patch).length) onUpdate(task, patch);
+  };
+
+  return (
+    <li
+      className={`task ${task.status}${over ? " over" : ""}`}
+      draggable={!open}
+      onDragStart={() => (dragging = task.id)}
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={() => { setOver(false); if (dragging) onMove(dragging, task.id); dragging = null; }}
+    >
+      <div className="task-main">
+        <span className="grip" aria-hidden>⋮⋮</span>
+        <button
+          className={`status ${task.status}`}
+          title={`${STATUS_LABEL[task.status]} → ${STATUS_LABEL[NEXT_STATUS[task.status]]}`}
+          onClick={() => onUpdate(task, { status: NEXT_STATUS[task.status] })}
+        >
+          {task.status === "done" ? "✓" : task.status === "doing" ? "◐" : ""}
+        </button>
+        <button className="task-title" onClick={() => setOpen((o) => !o)}>
+          {task.title}
+          {task.notes && !open && <span className="has-notes" title="Notes">¶</span>}
+        </button>
+        <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
+      </div>
+      {open && (
+        <div className="task-edit">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={save} maxLength={300} />
+          <textarea rows={3} placeholder="Notes…" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={save} />
+          <div className="row-between">
+            <select value={task.status} onChange={(e) => onUpdate(task, { status: e.target.value as TaskStatus })}>
+              {(Object.keys(STATUS_LABEL) as TaskStatus[]).map((s) => (
+                <option key={s} value={s}>{STATUS_LABEL[s]}</option>
+              ))}
+            </select>
+            <button className="danger small" onClick={() => onRemove(task)}>Supprimer</button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p?: Partial<ProjectDetail>) => void }) {
+  const [name, setName] = useState(project.name);
+  const [description, setDescription] = useState(project.description);
+  const [repo, setRepo] = useState(project.repoUrl ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => nameRef.current?.focus(), []);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      const p = await api.updateProject(project.id, { name, description, repoUrl: repo.trim() || null });
+      onClose(p);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  const toggleArchive = async () => onClose(await api.updateProject(project.id, { archived: !project.archived }));
+  const remove = async () => {
+    if (!confirm(`Supprimer définitivement « ${project.name} » et ses ${project.tasks.length} tâches ?`)) return;
+    await api.deleteProject(project.id);
+    navigate("/", true);
+  };
+
+  return (
+    <form className="card edit-project" onSubmit={submit}>
+      <label>Nom<input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} /></label>
+      <label>Description<textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
+      <label>
+        Repo GitHub <span className="muted">(vide = sans repo)</span>
+        <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/repo" />
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className="row-between">
+        <div className="row">
+          <button type="button" className="ghost small" onClick={toggleArchive}>{project.archived ? "Désarchiver" : "Archiver"}</button>
+          <button type="button" className="danger small" onClick={remove}>Supprimer</button>
+        </div>
+        <div className="row">
+          <button type="button" className="ghost" onClick={() => onClose()}>Annuler</button>
+          <button className="primary">Enregistrer</button>
+        </div>
+      </div>
+    </form>
+  );
+}

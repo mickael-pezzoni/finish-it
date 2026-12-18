@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "finish-it",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "finish-it",
+      "database_id": "55b39d54-9ca0-4352-9a7f-f17fb503c849",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "0a131ea797d94870a80fa0485c631c7c" }
+  ],
+  "vars": {
+    "MCP_RESOURCE": "https://finish-it.pezzoni-mickael.workers.dev/mcp"
+  },
+  "observability": { "enabled": true }
+}

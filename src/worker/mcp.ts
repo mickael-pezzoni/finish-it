@@ -1,0 +1,176 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { env } from "cloudflare:workers";
+import { z, ZodError } from "zod";
+import { getDb, type Db } from "./db";
+import * as data from "./data";
+import { projects, TASK_STATUSES } from "./schema";
+
+const status = z.enum(TASK_STATUSES).describe("todo = à faire, doing = en cours, done = fait");
+
+const ok = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
+const fail = (message: string) => ({ content: [{ type: "text" as const, text: message }], isError: true });
+
+/** Retrouve un projet par id ou par nom exact (insensible à la casse). */
+async function resolveProject(db: Db, ref: string) {
+  const byId = await data.getProject(db, ref);
+  if (byId) return byId;
+  const all = await db.select({ id: projects.id, name: projects.name }).from(projects);
+  const match = all.filter((p) => p.name.toLowerCase() === ref.trim().toLowerCase());
+  return match.length === 1 ? data.getProject(db, match[0].id) : null;
+}
+
+/** Entoure chaque outil : erreurs de validation lisibles plutôt qu'une exception. */
+function safe<A>(fn: (args: A, db: Db) => Promise<ReturnType<typeof ok>>) {
+  return async (args: A) => {
+    try {
+      return await fn(args, getDb(env.DB));
+    } catch (e) {
+      if (e instanceof ZodError) return fail(e.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("\n"));
+      throw e;
+    }
+  };
+}
+
+function createServer() {
+  const server = new McpServer({ name: "finish-it", version: "1.0.0" }, {
+    instructions:
+      "Finish it est le suivi de projets perso de l'utilisateur. Chaque projet a une liste de tâches (todo/doing/done) et peut être lié à un repo GitHub (champ repoUrl). " +
+      "Quand tu travailles sur un repo, retrouve le projet correspondant avec list_projects (repoUrl) et tiens ses tâches à jour.",
+  });
+
+  server.registerTool(
+    "list_projects",
+    {
+      description: "Liste les projets avec leur repo GitHub éventuel et l'avancement (nombre de tâches, faites, en cours).",
+      inputSchema: z.object({ include_archived: z.boolean().optional().describe("Inclure les projets archivés") }),
+      annotations: { readOnlyHint: true },
+    },
+    safe(async ({ include_archived }, db) => ok(await data.listProjects(db, { includeArchived: include_archived }))),
+  );
+
+  server.registerTool(
+    "get_project",
+    {
+      description: "Détail d'un projet et toutes ses tâches, dans l'ordre.",
+      inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
+      annotations: { readOnlyHint: true },
+    },
+    safe(async ({ project }, db) => {
+      const p = await resolveProject(db, project);
+      return p ? ok(p) : fail(`Projet introuvable : ${project}`);
+    }),
+  );
+
+  server.registerTool(
+    "create_project",
+    {
+      description: "Crée un projet, avec ou sans repo GitHub.",
+      inputSchema: z.object({
+        name: z.string(),
+        description: z.string().optional(),
+        repo: z.string().optional().describe("Repo GitHub : owner/repo ou URL"),
+      }),
+    },
+    safe(async ({ name, description, repo }, db) =>
+      ok(await data.createProject(db, { name, description, repoUrl: repo ?? null })),
+    ),
+  );
+
+  server.registerTool(
+    "update_project",
+    {
+      description: "Modifie un projet : nom, description, repo GitHub (null pour le retirer) ou archivage.",
+      inputSchema: z.object({
+        project: z.string().describe("Id du projet, ou son nom exact"),
+        name: z.string().optional(),
+        description: z.string().optional(),
+        repo: z.string().nullable().optional(),
+        archived: z.boolean().optional(),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    safe(async ({ project, name, description, repo, archived }, db) => {
+      const p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      return ok(await data.updateProject(db, p.id, { name, description, repoUrl: repo, archived }));
+    }),
+  );
+
+  server.registerTool(
+    "delete_project",
+    {
+      description: "Supprime définitivement un projet et toutes ses tâches. Préfère update_project avec archived=true sauf demande explicite.",
+      inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
+      annotations: { destructiveHint: true },
+    },
+    safe(async ({ project }, db) => {
+      const p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      await data.deleteProject(db, p.id);
+      return ok({ deleted: p.id, name: p.name });
+    }),
+  );
+
+  server.registerTool(
+    "add_tasks",
+    {
+      description: "Ajoute une ou plusieurs tâches à la fin de la liste d'un projet.",
+      inputSchema: z.object({
+        project: z.string().describe("Id du projet, ou son nom exact"),
+        tasks: z
+          .array(z.object({ title: z.string(), notes: z.string().optional(), status: status.optional() }))
+          .min(1)
+          .max(100),
+      }),
+    },
+    safe(async ({ project, tasks }, db) => {
+      const p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      const created = [];
+      for (const t of tasks) created.push(await data.addTask(db, p.id, t));
+      return ok(created);
+    }),
+  );
+
+  server.registerTool(
+    "update_task",
+    {
+      description: "Modifie une tâche : titre, notes ou statut (todo, doing, done).",
+      inputSchema: z.object({
+        task_id: z.string(),
+        title: z.string().optional(),
+        notes: z.string().optional(),
+        status: status.optional(),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    safe(async ({ task_id, ...patch }, db) => {
+      const t = await data.updateTask(db, task_id, patch);
+      return t ? ok(t) : fail(`Tâche introuvable : ${task_id}`);
+    }),
+  );
+
+  server.registerTool(
+    "delete_task",
+    {
+      description: "Supprime une tâche.",
+      inputSchema: z.object({ task_id: z.string() }),
+      annotations: { destructiveHint: true },
+    },
+    safe(async ({ task_id }, db) =>
+      (await data.deleteTask(db, task_id)) ? ok({ deleted: task_id }) : fail(`Tâche introuvable : ${task_id}`),
+    ),
+  );
+
+  return server;
+}
+
+const handler = createMcpHandler(createServer, { route: "/mcp" });
+
+export const mcpApiHandler = {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    return handler(request, env, ctx);
+  },
+};
+
