@@ -70,17 +70,27 @@ export const projectPatch = z.object({
   links: linksSchema.optional(),
   archived: z.boolean().optional(),
 });
+const parentId = z.string().trim().min(1).nullable();
 export const taskInput = z.object({
   title: z.string().trim().min(1).max(300),
   notes: z.string().trim().max(10000).optional().default(""),
   status: z.enum(TASK_STATUSES).optional().default("todo"),
+  parentId: parentId.optional().default(null),
+});
+/** Une tâche et, éventuellement, ses sous-tâches créées en même temps. */
+export const taskTreeInput = taskInput.extend({
+  subtasks: z.array(taskInput.omit({ parentId: true })).max(100).optional().default([]),
 });
 export const taskPatch = z.object({
   title: z.string().trim().min(1).max(300).optional(),
   notes: z.string().trim().max(10000).optional(),
   status: z.enum(TASK_STATUSES).optional(),
   position: z.number().int().optional(),
+  parentId: parentId.optional(),
 });
+
+/** Demande refusée pour une raison à afficher telle quelle (API : 400, MCP : message d'erreur). */
+export class DataError extends Error {}
 
 export type ProjectSummary = Project & { taskCount: number; doneCount: number; doingCount: number };
 
@@ -136,32 +146,67 @@ export async function deleteProject(db: Db, id: string) {
 const touch = (db: Db, projectId: string) =>
   db.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, projectId));
 
-export async function addTask(db: Db, projectId: string, input: z.input<typeof taskInput>) {
-  const data = taskInput.parse(input);
+/** Range les tâches en arbre : chaque tâche racine porte ses sous-tâches, dans l'ordre. */
+export function taskTree(list: Task[]) {
+  return list
+    .filter((t) => !t.parentId)
+    .map((t) => ({ ...t, subtasks: list.filter((s) => s.parentId === t.id) }));
+}
+
+/** Vérifie qu'une tâche peut servir de parente : même projet, et pas déjà une sous-tâche (un seul niveau). */
+async function checkParent(db: Db, projectId: string, id: string) {
+  const [parent] = await db.select().from(tasks).where(and(eq(tasks.id, id), eq(tasks.projectId, projectId)));
+  if (!parent) throw new DataError(`Tâche parente introuvable dans ce projet : ${id}`);
+  if (parent.parentId) throw new DataError(`« ${parent.title} » est déjà une sous-tâche : elle ne peut pas en avoir elle-même.`);
+}
+
+/** Ajoute des tâches (et leurs sous-tâches) à la fin du projet : toutes, ou aucune en cas d'erreur. */
+export async function addTasks(db: Db, projectId: string, inputs: z.input<typeof taskTreeInput>[]) {
+  const items = z.array(taskTreeInput).min(1).parse(inputs);
   const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId));
   if (!project) return null;
+  for (const id of new Set(items.map((t) => t.parentId))) if (id) await checkParent(db, projectId, id);
+  if (items.some((t) => t.parentId && t.subtasks.length))
+    throw new DataError("Une sous-tâche ne peut pas avoir elle-même de sous-tâches (un seul niveau).");
+
   const [{ max }] = await db
     .select({ max: sql<number>`coalesce(max(${tasks.position}), 0)` })
     .from(tasks)
     .where(eq(tasks.projectId, projectId));
-  const [row] = await db
-    .insert(tasks)
-    .values({
-      id: crypto.randomUUID(),
-      projectId,
-      ...data,
-      position: max + 1,
-      completedAt: data.status === "done" ? new Date() : null,
-    })
-    .returning();
+  let position = max;
+  const row = (t: z.output<typeof taskInput>) => ({
+    id: crypto.randomUUID(),
+    projectId,
+    parentId: t.parentId,
+    title: t.title,
+    notes: t.notes,
+    status: t.status,
+    position: ++position,
+    completedAt: t.status === "done" ? new Date() : null,
+  });
+  const rows = items.flatMap((t) => {
+    const parent = row(t);
+    return [parent, ...t.subtasks.map((s) => row({ ...s, parentId: parent.id }))];
+  });
+  const res = (await db.batch(rows.map((r) => db.insert(tasks).values(r).returning()) as [any, ...any[]])) as Task[][];
   await touch(db, projectId);
-  return row;
+  return res.map(([t]) => t);
+}
+
+export async function addTask(db: Db, projectId: string, input: z.input<typeof taskInput>) {
+  return (await addTasks(db, projectId, [taskInput.parse(input)]))?.[0] ?? null;
 }
 
 export async function updateTask(db: Db, id: string, patch: z.input<typeof taskPatch>) {
   const data = taskPatch.parse(patch);
   const [current] = await db.select().from(tasks).where(eq(tasks.id, id));
   if (!current) return null;
+  if (data.parentId && data.parentId !== current.parentId) {
+    if (data.parentId === id) throw new DataError("Une tâche ne peut pas être sa propre parente.");
+    await checkParent(db, current.projectId, data.parentId);
+    const [child] = await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.parentId, id)).limit(1);
+    if (child) throw new DataError(`« ${current.title} » a des sous-tâches : elle ne peut pas devenir une sous-tâche.`);
+  }
   const completedAt =
     data.status === undefined ? current.completedAt : data.status === "done" ? (current.completedAt ?? new Date()) : null;
   const [row] = await db
@@ -179,12 +224,17 @@ export async function deleteTask(db: Db, id: string) {
   return res.length > 0;
 }
 
-/** Réordonne les tâches d'un projet selon la liste d'ids fournie. */
+/** Réordonne les tâches d'un projet : les ids fournis d'abord, dans cet ordre, puis les autres sans changer leur ordre. */
 export async function reorderTasks(db: Db, projectId: string, ids: string[]) {
-  if (ids.length === 0) return;
+  const existing = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(eq(tasks.projectId, projectId))
+    .orderBy(asc(tasks.position), asc(tasks.createdAt));
+  const known = new Set(existing.map((t) => t.id));
+  const order = [...new Set([...ids.filter((id) => known.has(id)), ...known])];
+  if (order.length === 0) return;
   await db.batch(
-    ids.map((id, i) =>
-      db.update(tasks).set({ position: i + 1 }).where(and(eq(tasks.id, id), eq(tasks.projectId, projectId))),
-    ) as [any, ...any[]],
+    order.map((id, i) => db.update(tasks).set({ position: i + 1 }).where(eq(tasks.id, id))) as [any, ...any[]],
   );
 }

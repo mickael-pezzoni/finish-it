@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type ProjectDetail, type Task, type TaskStatus } from "../api";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  Archive, ArchiveRestore, ArrowRight, ChevronDown, ChevronRight, Columns3, CornerDownRight, GripVertical, ImagePlus,
+  List, Pencil, Plus, StickyNote, Target, Trash2, X,
+} from "lucide-react";
+import { api, type ProjectDetail, type ProjectLink, type Task, type TaskPatch, type TaskStatus } from "../api";
 import { Progress } from "../components/Progress";
 import { RepoLink } from "../components/RepoLink";
 import { Logo } from "../components/Logo";
 import { Links, LinksEditor } from "../components/LinksEditor";
-import type { ProjectLink } from "../api";
-import { linkProps, navigate } from "../router";
+import { NEXT_STATUS, STATUS_LABEL, STATUSES, StatusButton, StatusIcon } from "../components/Status";
+import { AddSubtask, TaskDialog } from "../components/TaskDialog";
+import { navigate } from "../router";
 
-const STATUS_LABEL: Record<TaskStatus, string> = { todo: "À faire", doing: "En cours", done: "Fait" };
-const NEXT_STATUS: Record<TaskStatus, TaskStatus> = { todo: "doing", doing: "done", done: "todo" };
 type Filter = "all" | "open" | TaskStatus;
 const FILTERS: [Filter, string][] = [
   ["open", "Restantes"],
@@ -18,47 +21,89 @@ const FILTERS: [Filter, string][] = [
   ["done", "Faites"],
 ];
 
+/** Une couleur par tâche parente, pour repérer ses sous-tâches d'un coup d'œil (liste et Kanban). */
+const PARENT_COLORS = ["#6366f1", "#0ea5e9", "#ec4899", "#14b8a6", "#8b5cf6", "#f97316", "#84cc16", "#ef4444"];
+function parentColors(tasks: Task[]) {
+  const ids = new Set(tasks.map((t) => t.parentId));
+  // Triées par date de création : réordonner la liste ne change pas les couleurs.
+  const parents = tasks.filter((t) => ids.has(t.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return new Map(parents.map((p, i) => [p.id, PARENT_COLORS[i % PARENT_COLORS.length]]));
+}
+const colorVar = (color: string | undefined) => (color ? ({ "--parent": color } as CSSProperties) : undefined);
+
 export function ProjectPage({ id }: { id: string }) {
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("open");
   const [editing, setEditing] = useState(false);
+  const [taskError, setTaskError] = useState<string | null>(null);
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("finish-it-view") === "board" ? "board" : "list"));
   const chooseView = (v: "list" | "board") => {
     setView(v);
     localStorage.setItem("finish-it-view", v);
   };
 
-  useEffect(() => {
-    api.project(id).then(setProject, (e) => setError(e.message));
-  }, [id]);
+  const load = useCallback(() => api.project(id).then(setProject, (e) => setError(e.message)), [id]);
+  useEffect(() => { load(); }, [load]);
 
   if (error) return <p className="error">{error}</p>;
   if (!project) return <p className="muted">Chargement…</p>;
 
   const tasks = project.tasks;
   const setTasks = (fn: (t: Task[]) => Task[]) => setProject((p) => (p ? { ...p, tasks: fn(p.tasks) } : p));
-  const run = (p: Promise<unknown>) => p.catch((e) => setError(e.message));
+  // En cas de refus, on affiche l'erreur et on recharge pour revenir à l'état réel du serveur.
+  const run = (p: Promise<unknown>) => {
+    setTaskError(null);
+    return p.catch((e) => { setTaskError(e.message); load(); });
+  };
 
-  const updateTask = (task: Task, patch: Partial<Task>) => {
+  const updateTask = (task: Task, patch: TaskPatch) => {
     setTasks((ts) => ts.map((t) => (t.id === task.id ? { ...t, ...patch } : t)));
     run(api.updateTask(task.id, patch));
   };
+  const addTask = async (title: string, parentId: string | null = null) => {
+    await run(api.addTask(project.id, { title, parentId }).then((t) => setTasks((ts) => [...ts, t])));
+  };
   const removeTask = (task: Task) => {
-    setTasks((ts) => ts.filter((t) => t.id !== task.id));
+    const n = tasks.filter((t) => t.parentId === task.id).length;
+    const kept = n ? ` Ses ${n} sous-tâche${n > 1 ? "s" : ""} seront gardées comme tâches indépendantes.` : "";
+    if (!confirm(`Supprimer « ${task.title} » ?${kept}`)) return;
+    setOpenTaskId(null);
+    setTasks((ts) => ts.filter((t) => t.id !== task.id).map((t) => (t.parentId === task.id ? { ...t, parentId: null } : t)));
     run(api.deleteTask(task.id));
   };
+  /** Dépose une tâche sur une autre : elle prend sa place, et rejoint son groupe si besoin. */
   const move = (dragId: string, overId: string) => {
-    if (dragId === overId) return;
+    const drag = tasks.find((t) => t.id === dragId);
+    let over = tasks.find((t) => t.id === overId);
+    if (!drag || !over) return;
+    // Une tâche parente se déplace avec son groupe : elle vise la tâche racine, jamais une sous-tâche.
+    const isParent = tasks.some((t) => t.parentId === drag.id);
+    if (isParent && over.parentId) over = tasks.find((t) => t.id === over!.parentId);
+    if (!over || over.id === drag.id) return;
     const ids = tasks.map((t) => t.id);
-    const to = ids.indexOf(overId);
+    const to = ids.indexOf(over.id);
     ids.splice(ids.indexOf(dragId), 1);
     ids.splice(to, 0, dragId);
-    setTasks((ts) => ids.map((i) => ts.find((t) => t.id === i)!));
-    run(api.reorder(project.id, ids));
+    const parentId = over.parentId;
+    setTasks((ts) => ids.map((i) => ts.find((t) => t.id === i)!).map((t) => (t.id === dragId ? { ...t, parentId } : t)));
+    run(
+      (parentId !== drag.parentId ? api.updateTask(dragId, { parentId }) : Promise.resolve()).then(() => api.reorder(project.id, ids)),
+    );
   };
 
-  const visible = tasks.filter((t) => (filter === "all" ? true : filter === "open" ? t.status !== "done" : t.status === filter));
+  const matches = (t: Task) => (filter === "all" ? true : filter === "open" ? t.status !== "done" : t.status === filter);
+  // Une tâche parente reste affichée dès qu'une de ses sous-tâches correspond au filtre.
+  const groups = tasks
+    .filter((t) => !t.parentId)
+    .map((task) => {
+      const all = tasks.filter((s) => s.parentId === task.id);
+      return { task, all, shown: all.filter(matches) };
+    })
+    .filter((g) => matches(g.task) || g.shown.length > 0);
+  const colors = parentColors(tasks);
+  const openTask = tasks.find((t) => t.id === openTaskId);
   const done = tasks.filter((t) => t.status === "done").length;
   const doing = tasks.filter((t) => t.status === "doing").length;
 
@@ -83,18 +128,18 @@ export function ProjectPage({ id }: { id: string }) {
             </div>
             <div className="row">
               <div className="seg" role="group" aria-label="Affichage">
-                <button className={view === "list" ? "on" : ""} onClick={() => chooseView("list")}>Liste</button>
-                <button className={view === "board" ? "on" : ""} onClick={() => chooseView("board")}>Kanban</button>
+                <button className={view === "list" ? "on" : ""} onClick={() => chooseView("list")}><List size={15} aria-hidden /> Liste</button>
+                <button className={view === "board" ? "on" : ""} onClick={() => chooseView("board")}><Columns3 size={15} aria-hidden /> Kanban</button>
               </div>
-              <button className="ghost small" onClick={() => setEditing(true)}>Modifier</button>
+              <button className="ghost small" onClick={() => setEditing(true)}><Pencil size={14} aria-hidden /> Modifier</button>
             </div>
           </div>
 
           <div className="overview">
             <div className="tiles">
-              <div className="tile"><b>{todo}</b><span>À faire</span></div>
-              <div className="tile doing"><b>{doing}</b><span>En cours</span></div>
-              <div className="tile done"><b>{done}</b><span>Faites</span></div>
+              <div className="tile"><b>{todo}</b><span><StatusIcon status="todo" size={14} /> À faire</span></div>
+              <div className="tile doing"><b>{doing}</b><span><StatusIcon status="doing" size={14} /> En cours</span></div>
+              <div className="tile done"><b>{done}</b><span><StatusIcon status="done" size={14} /> Faites</span></div>
             </div>
             <div className="overview-main">
               {project.description && <p className="desc">{project.description}</p>}
@@ -105,15 +150,11 @@ export function ProjectPage({ id }: { id: string }) {
         </>
       )}
 
-      <NewTask
-        onAdd={async (title) => {
-          const t = await api.addTask(project.id, { title });
-          setTasks((ts) => [...ts, t]);
-        }}
-      />
+      <NewTask onAdd={(title) => addTask(title)} />
+      {taskError && <p className="error" role="alert">{taskError}</p>}
 
       {view === "board" ? (
-        <Board tasks={tasks} onStatus={(t, status) => updateTask(t, { status })} />
+        <Board tasks={tasks} colors={colors} onStatus={(t, status) => updateTask(t, { status })} onOpen={(t) => setOpenTaskId(t.id)} />
       ) : (
         <>
           <div className="filters">
@@ -123,30 +164,59 @@ export function ProjectPage({ id }: { id: string }) {
               </button>
             ))}
           </div>
-          {visible.length === 0 ? (
+          {groups.length === 0 ? (
             <p className="muted empty-tasks">{tasks.length === 0 ? "Aucune tâche. Ajoute la première ci-dessus." : "Rien ici."}</p>
           ) : (
             <ul className="tasks">
-              {visible.map((t) => (
-                <TaskRow key={t.id} task={t} onUpdate={updateTask} onRemove={removeTask} onMove={move} />
+              {groups.map((g) => (
+                <TaskGroup
+                  key={g.task.id}
+                  {...g}
+                  color={colors.get(g.task.id)}
+                  onUpdate={updateTask}
+                  onOpen={(t) => setOpenTaskId(t.id)}
+                  onMove={move}
+                  onAddSubtask={(title) => addTask(title, g.task.id)}
+                />
               ))}
             </ul>
           )}
         </>
       )}
+
+      {openTask && (
+        <TaskDialog
+          key={openTask.id}
+          task={openTask}
+          tasks={tasks}
+          onUpdate={updateTask}
+          onRemove={removeTask}
+          onAddSubtask={(parent, title) => addTask(title, parent.id)}
+          onOpen={(t) => setOpenTaskId(t.id)}
+          onClose={() => setOpenTaskId(null)}
+        />
+      )}
     </div>
   );
 }
 
-const COLUMNS: TaskStatus[] = ["todo", "doing", "done"];
-
 /** Kanban simple : une colonne par statut, on glisse une carte pour changer son statut. */
-function Board({ tasks, onStatus }: { tasks: Task[]; onStatus: (t: Task, status: TaskStatus) => void }) {
+function Board({
+  tasks,
+  colors,
+  onStatus,
+  onOpen,
+}: {
+  tasks: Task[];
+  colors: Map<string, string>;
+  onStatus: (t: Task, status: TaskStatus) => void;
+  onOpen: (t: Task) => void;
+}) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<TaskStatus | null>(null);
   return (
     <div className="board">
-      {COLUMNS.map((col) => {
+      {STATUSES.map((col) => {
         const items = tasks.filter((t) => t.status === col);
         return (
           <section
@@ -161,22 +231,39 @@ function Board({ tasks, onStatus }: { tasks: Task[]; onStatus: (t: Task, status:
               setOverCol(null);
             }}
           >
-            <h3>{STATUS_LABEL[col]} <span className="count">{items.length}</span></h3>
+            <h3><span className="col-name"><StatusIcon status={col} size={16} /> {STATUS_LABEL[col]}</span> <span className="count">{items.length}</span></h3>
             <div className="cards">
-              {items.map((t) => (
-                <div
-                  key={t.id}
-                  className={`kcard${dragId === t.id ? " dragging" : ""}`}
-                  draggable
-                  onDragStart={() => setDragId(t.id)}
-                  onDragEnd={() => { setDragId(null); setOverCol(null); }}
-                >
-                  <span>{t.title}</span>
-                  {col !== "done" && (
-                    <button className="ghost small" title={`Passer en « ${STATUS_LABEL[NEXT_STATUS[col]]} »`} onClick={() => onStatus(t, NEXT_STATUS[col])}>→</button>
-                  )}
-                </div>
-              ))}
+              {items.map((t) => {
+                const parent = t.parentId ? tasks.find((p) => p.id === t.parentId) : undefined;
+                const children = tasks.filter((c) => c.parentId === t.id);
+                return (
+                  <div
+                    key={t.id}
+                    className={`kcard${dragId === t.id ? " dragging" : ""}${children.length ? " is-parent" : ""}${parent ? " is-sub" : ""}`}
+                    style={colorVar(colors.get(parent?.id ?? t.id))}
+                    draggable
+                    onDragStart={() => setDragId(t.id)}
+                    onDragEnd={() => { setDragId(null); setOverCol(null); }}
+                  >
+                    {parent && (
+                      <button className="parent-tag" title={`Sous-tâche de « ${parent.title} »`} onClick={() => onOpen(parent)}>
+                        <CornerDownRight size={12} aria-hidden /> <span>{parent.title}</span>
+                      </button>
+                    )}
+                    <div className="kcard-main">
+                      <button className="task-title" title="Modifier" onClick={() => onOpen(t)}>
+                        {children.length > 0 && <Target className="parent-icon" size={16} aria-label="Tâche parente" />}
+                        <span className="title-text">{t.title}</span>
+                        {t.notes && <StickyNote className="has-notes" size={13} aria-label="Notes" />}
+                      </button>
+                      {col !== "done" && (
+                        <button className="icon-btn" title={`Passer en « ${STATUS_LABEL[NEXT_STATUS[col]]} »`} aria-label={`Passer en « ${STATUS_LABEL[NEXT_STATUS[col]]} »`} onClick={() => onStatus(t, NEXT_STATUS[col])}><ArrowRight size={16} /></button>
+                      )}
+                    </div>
+                    {children.length > 0 && <SubProgress tasks={children} />}
+                  </div>
+                );
+              })}
               {items.length === 0 && <p className="muted small-text empty-col">Rien ici</p>}
             </div>
           </section>
@@ -198,76 +285,122 @@ function NewTask({ onAdd }: { onAdd: (title: string) => Promise<void> }) {
   return (
     <form className="new-task" onSubmit={submit}>
       <input placeholder="Ajouter une tâche… (Entrée)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} />
-      <button className="primary" disabled={!title.trim()}>Ajouter</button>
+      <button className="primary" disabled={!title.trim()}><Plus size={16} aria-hidden /> Ajouter</button>
     </form>
+  );
+}
+
+/** Avancement des sous-tâches d'une tâche parente. */
+function SubProgress({ tasks }: { tasks: Task[] }) {
+  const done = tasks.filter((t) => t.status === "done").length;
+  const doing = tasks.filter((t) => t.status === "doing").length;
+  return (
+    <span className="sub-progress" title={`${done} sous-tâche${done > 1 ? "s" : ""} sur ${tasks.length} faite${done > 1 ? "s" : ""}`}>
+      <Progress done={done} doing={doing} total={tasks.length} />
+      <span>{done}/{tasks.length}</span>
+    </span>
   );
 }
 
 let dragging: string | null = null;
 
+/** Une tâche racine et, si elle en a, ses sous-tâches repliables en dessous. */
+function TaskGroup({
+  task,
+  all,
+  shown,
+  color,
+  onUpdate,
+  onOpen,
+  onMove,
+  onAddSubtask,
+}: {
+  task: Task;
+  all: Task[];
+  shown: Task[];
+  color: string | undefined;
+  onUpdate: (t: Task, patch: TaskPatch) => void;
+  onOpen: (t: Task) => void;
+  onMove: (dragId: string, overId: string) => void;
+  onAddSubtask: (title: string) => Promise<void>;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const row = { onUpdate, onOpen, onMove };
+  return (
+    <li className={`task-group${all.length ? " is-parent" : ""}`} style={colorVar(color)}>
+      <TaskRow
+        {...row}
+        task={task}
+        subtasks={all}
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((c) => !c)}
+        onAdd={() => { setAdding(true); setCollapsed(false); }}
+      />
+      {!collapsed && (shown.length > 0 || adding) && (
+        <div className="subtasks">
+          {shown.length > 0 && (
+            <ul>
+              {shown.map((t) => <li key={t.id}><TaskRow {...row} task={t} /></li>)}
+            </ul>
+          )}
+          {adding && <AddSubtask onAdd={onAddSubtask} onCancel={() => setAdding(false)} />}
+        </div>
+      )}
+    </li>
+  );
+}
+
 function TaskRow({
   task,
+  subtasks = [],
+  collapsed,
+  onToggle,
+  onAdd,
   onUpdate,
-  onRemove,
+  onOpen,
   onMove,
 }: {
   task: Task;
-  onUpdate: (t: Task, patch: Partial<Task>) => void;
-  onRemove: (t: Task) => void;
+  subtasks?: Task[];
+  collapsed?: boolean;
+  onToggle?: () => void;
+  /** Absent pour une sous-tâche : un seul niveau. */
+  onAdd?: () => void;
+  onUpdate: (t: Task, patch: TaskPatch) => void;
+  onOpen: (t: Task) => void;
   onMove: (dragId: string, overId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState(task.title);
-  const [notes, setNotes] = useState(task.notes);
   const [over, setOver] = useState(false);
-  useEffect(() => { setTitle(task.title); setNotes(task.notes); }, [task.title, task.notes]);
-
-  const save = () => {
-    const patch: Partial<Task> = {};
-    if (title.trim() && title.trim() !== task.title) patch.title = title.trim();
-    if (notes !== task.notes) patch.notes = notes;
-    if (Object.keys(patch).length) onUpdate(task, patch);
-  };
-
+  const isParent = subtasks.length > 0;
   return (
-    <li
+    <div
       className={`task ${task.status}${over ? " over" : ""}`}
-      draggable={!open}
+      draggable
       onDragStart={() => (dragging = task.id)}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={() => { setOver(false); if (dragging) onMove(dragging, task.id); dragging = null; }}
     >
-      <div className="task-main">
-        <span className="grip" aria-hidden>⋮⋮</span>
-        <button
-          className={`status ${task.status}`}
-          title={`${STATUS_LABEL[task.status]} → ${STATUS_LABEL[NEXT_STATUS[task.status]]}`}
-          onClick={() => onUpdate(task, { status: NEXT_STATUS[task.status] })}
-        >
-          {task.status === "done" ? "✓" : task.status === "doing" ? "◐" : ""}
-        </button>
-        <button className="task-title" onClick={() => setOpen((o) => !o)}>
-          {task.title}
-          {task.notes && !open && <span className="has-notes" title="Notes">¶</span>}
-        </button>
-        <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
+      <GripVertical className="grip" size={16} aria-hidden />
+      <StatusButton status={task.status} onChange={(status) => onUpdate(task, { status })} />
+      <button className="task-title" title="Modifier" onClick={() => onOpen(task)}>
+        {isParent && <Target className="parent-icon" size={17} aria-label="Tâche parente" />}
+        <span className="title-text">{task.title}</span>
+        {task.notes && <StickyNote className="has-notes" size={14} aria-label="Notes" />}
+      </button>
+      {isParent && <SubProgress tasks={subtasks} />}
+      <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
+      <div className="task-actions">
+        {onAdd && <button className="icon-btn" title="Ajouter une sous-tâche" aria-label="Ajouter une sous-tâche" onClick={onAdd}><Plus size={16} /></button>}
+        <button className="icon-btn" title="Modifier" aria-label={`Modifier « ${task.title} »`} onClick={() => onOpen(task)}><Pencil size={15} /></button>
+        {isParent && (
+          <button className="icon-btn" title={collapsed ? "Déplier" : "Replier"} aria-label={collapsed ? "Déplier" : "Replier"} aria-expanded={!collapsed} onClick={onToggle}>
+            {collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}
+          </button>
+        )}
       </div>
-      {open && (
-        <div className="task-edit">
-          <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={save} maxLength={300} />
-          <textarea rows={3} placeholder="Notes…" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={save} />
-          <div className="row-between">
-            <select value={task.status} onChange={(e) => onUpdate(task, { status: e.target.value as TaskStatus })}>
-              {(Object.keys(STATUS_LABEL) as TaskStatus[]).map((s) => (
-                <option key={s} value={s}>{STATUS_LABEL[s]}</option>
-              ))}
-            </select>
-            <button className="danger small" onClick={() => onRemove(task)}>Supprimer</button>
-          </div>
-        </div>
-      )}
-    </li>
+    </div>
   );
 }
 
@@ -325,10 +458,10 @@ function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p
         <Logo project={{ ...project, logoKey }} size={64} />
         <div className="logo-actions">
           <label className="file-btn">
-            {uploading ? "Envoi…" : logoKey ? "Changer le logo" : "Ajouter un logo"}
+            <ImagePlus size={15} aria-hidden /> {uploading ? "Envoi…" : logoKey ? "Changer le logo" : "Ajouter un logo"}
             <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden disabled={uploading} onChange={(e) => { pickLogo(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
-          {logoKey && <button type="button" className="ghost small" onClick={dropLogo}>Retirer</button>}
+          {logoKey && <button type="button" className="ghost small" onClick={dropLogo}><X size={14} aria-hidden /> Retirer</button>}
           <span className="muted small-text">PNG, JPEG, WebP ou GIF</span>
         </div>
       </div>
@@ -342,8 +475,8 @@ function EditProject({ project, onClose }: { project: ProjectDetail; onClose: (p
       {error && <p className="error">{error}</p>}
       <div className="row-between">
         <div className="row">
-          <button type="button" className="ghost small" onClick={toggleArchive}>{project.archived ? "Désarchiver" : "Archiver"}</button>
-          <button type="button" className="danger small" onClick={remove}>Supprimer</button>
+          <button type="button" className="ghost small" onClick={toggleArchive}>{project.archived ? <ArchiveRestore size={14} aria-hidden /> : <Archive size={14} aria-hidden />} {project.archived ? "Désarchiver" : "Archiver"}</button>
+          <button type="button" className="danger small" onClick={remove}><Trash2 size={14} aria-hidden /> Supprimer</button>
         </div>
         <div className="row">
           <button type="button" className="ghost" onClick={() => onClose()}>Annuler</button>

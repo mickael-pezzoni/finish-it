@@ -1,3 +1,4 @@
+import { CircleCheck, Plus } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type ProjectSummary } from "../api";
 import { Progress } from "../components/Progress";
@@ -25,7 +26,7 @@ export function ProjectsPage() {
           <label className="toggle">
             <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Archivés
           </label>
-          <button className="primary" onClick={() => setCreating(true)}>Nouveau projet</button>
+          <button className="primary" onClick={() => setCreating(true)}><Plus size={16} aria-hidden /> Nouveau projet</button>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
@@ -35,7 +36,7 @@ export function ProjectsPage() {
       ) : projects.length === 0 && !creating ? (
         <div className="empty card">
           <p>Aucun projet pour l'instant.</p>
-          <button className="primary" onClick={() => setCreating(true)}>Créer ton premier projet</button>
+          <button className="primary" onClick={() => setCreating(true)}><Plus size={16} aria-hidden /> Créer ton premier projet</button>
         </div>
       ) : (
         <div className="grid">
@@ -49,8 +50,8 @@ export function ProjectsPage() {
               {p.description && <p className="desc">{p.description}</p>}
               <div className="project-card-foot">
                 {p.repoUrl ? <RepoLink url={p.repoUrl} /> : <span className="muted small-text">Sans repo</span>}
-                <span className="muted small-text">
-                  {p.doneCount}/{p.taskCount} faites
+                <span className="muted small-text with-icon">
+                  <CircleCheck size={14} aria-hidden /> {p.doneCount}/{p.taskCount} faites
                 </span>
               </div>
               <Progress done={p.doneCount} doing={p.doingCount} total={p.taskCount} />

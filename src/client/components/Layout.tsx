@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { LayoutGrid, LogOut, Plug } from "lucide-react";
 import { api, type ProjectSummary } from "../api";
 import { linkProps, useLocation } from "../router";
 import { Logo } from "./Logo";
@@ -19,8 +20,8 @@ export function Layout({ email, onLogout, children }: { email: string; onLogout:
           <span className="flag" aria-hidden>🏁</span> Finish it
         </a>
         <nav className="side-nav">
-          <a className={path === "/" ? "active" : ""} {...linkProps("/")}>Tous les projets</a>
-          <a className={path === "/claude" ? "active" : ""} {...linkProps("/claude")}>Connecter Claude</a>
+          <a className={path === "/" ? "active" : ""} {...linkProps("/")}><LayoutGrid size={16} aria-hidden /> Tous les projets</a>
+          <a className={path === "/claude" ? "active" : ""} {...linkProps("/claude")}><Plug size={16} aria-hidden /> Connecter Claude</a>
         </nav>
         <div className="side-projects">
           <div className="side-title">Projets</div>
@@ -34,7 +35,7 @@ export function Layout({ email, onLogout, children }: { email: string; onLogout:
         </div>
         <div className="who">
           <span className="muted" title={email}>{email}</span>
-          <button className="ghost small" onClick={onLogout}>Déconnexion</button>
+          <button className="ghost small" onClick={onLogout}><LogOut size={14} aria-hidden /> Déconnexion</button>
         </div>
       </aside>
       <main className="content">{children}</main>

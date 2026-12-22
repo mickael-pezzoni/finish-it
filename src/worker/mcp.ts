@@ -9,6 +9,8 @@ import { projects, TASK_STATUSES } from "./schema";
 
 const status = z.enum(TASK_STATUSES).describe("todo = à faire, doing = en cours, done = fait");
 
+const newTask = { title: z.string(), notes: z.string().optional(), status: status.optional() };
+
 const ok = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 const fail = (message: string) => ({ content: [{ type: "text" as const, text: message }], isError: true });
 
@@ -27,6 +29,7 @@ function safe<A>(fn: (args: A, db: Db) => Promise<ReturnType<typeof ok>>) {
     try {
       return await fn(args, getDb(env.DB));
     } catch (e) {
+      if (e instanceof data.DataError) return fail(e.message);
       if (e instanceof ZodError) return fail(e.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("\n"));
       throw e;
     }
@@ -37,6 +40,7 @@ function createServer() {
   const server = new McpServer({ name: "finish-it", version: "1.0.0" }, {
     instructions:
       "Finish it est le suivi de projets perso de l'utilisateur. Chaque projet a une liste de tâches (todo/doing/done) et peut être lié à un repo GitHub (champ repoUrl). " +
+      "Une tâche peut avoir des sous-tâches (un seul niveau) : utilise une tâche parente pour un objectif, ex. « Mise en production », et rattache-lui les tâches qui y mènent. " +
       "Quand tu travailles sur un repo, retrouve le projet correspondant avec list_projects (repoUrl) et tiens ses tâches à jour.",
   });
 
@@ -53,13 +57,13 @@ function createServer() {
   server.registerTool(
     "get_project",
     {
-      description: "Détail d'un projet et toutes ses tâches, dans l'ordre.",
+      description: "Détail d'un projet et toutes ses tâches, dans l'ordre. Les sous-tâches sont dans le champ subtasks de leur tâche parente.",
       inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
       annotations: { readOnlyHint: true },
     },
     safe(async ({ project }, db) => {
       const p = await resolveProject(db, project);
-      return p ? ok(p) : fail(`Projet introuvable : ${project}`);
+      return p ? ok({ ...p, tasks: data.taskTree(p.tasks) }) : fail(`Projet introuvable : ${project}`);
     }),
   );
 
@@ -176,11 +180,19 @@ function createServer() {
   server.registerTool(
     "add_tasks",
     {
-      description: "Ajoute une ou plusieurs tâches à la fin de la liste d'un projet.",
+      description: 
+        "Ajoute une ou plusieurs tâches à la fin de la liste d'un projet. Pour créer un objectif et ses tâches d'un coup, " +
+        "utilise subtasks ; pour rattacher à une tâche existante, utilise parent_id. Si une tâche est invalide, rien n'est créé.",
       inputSchema: z.object({
         project: z.string().describe("Id du projet, ou son nom exact"),
         tasks: z
-          .array(z.object({ title: z.string(), notes: z.string().optional(), status: status.optional() }))
+          .array(
+            z.object({
+              ...newTask,
+              parent_id: z.string().optional().describe("Id de la tâche parente existante, pour créer une sous-tâche"),
+              subtasks: z.array(z.object(newTask)).max(100).optional().describe("Sous-tâches à créer sous cette tâche (incompatible avec parent_id)"),
+            }),
+          )
           .min(1)
           .max(100),
       }),
@@ -188,34 +200,59 @@ function createServer() {
     safe(async ({ project, tasks }, db) => {
       const p = await resolveProject(db, project);
       if (!p) return fail(`Projet introuvable : ${project}`);
-      const created = [];
-      for (const t of tasks) created.push(await data.addTask(db, p.id, t));
-      return ok(created);
+      return ok(await data.addTasks(db, p.id, tasks.map(({ parent_id, ...t }) => ({ ...t, parentId: parent_id }))));
     }),
   );
 
   server.registerTool(
     "update_task",
     {
-      description: "Modifie une tâche : titre, notes ou statut (todo, doing, done).",
+      description: "Modifie une tâche : titre, notes, statut (todo, doing, done) ou tâche parente. Seuls les champs fournis changent.",
       inputSchema: z.object({
         task_id: z.string(),
         title: z.string().optional(),
         notes: z.string().optional(),
         status: status.optional(),
+        parent_id: z.string().nullable().optional().describe("Id de la tâche parente (même projet) ; null pour la détacher"),
       }),
       annotations: { idempotentHint: true },
     },
-    safe(async ({ task_id, ...patch }, db) => {
-      const t = await data.updateTask(db, task_id, patch);
+    safe(async ({ task_id, parent_id, ...patch }, db) => {
+      const t = await data.updateTask(db, task_id, { ...patch, parentId: parent_id });
       return t ? ok(t) : fail(`Tâche introuvable : ${task_id}`);
+    }),
+  );
+
+  server.registerTool(
+    "reorder_tasks",
+    {
+      description:
+        "Change l'ordre des tâches d'un projet : les ids fournis passent en tête, dans cet ordre, les autres suivent sans changer. " +
+        "Les sous-tâches restent sous leur parente ; leurs ids règlent leur ordre entre elles.",
+      inputSchema: z.object({
+        project: z.string().describe("Id du projet, ou son nom exact"),
+        task_ids: z.array(z.string()).min(1).max(1000),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    safe(async ({ project, task_ids }, db) => {
+      const p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      const unknown = task_ids.filter((id) => !p.tasks.some((t) => t.id === id));
+      if (unknown.length) return fail(`Tâches introuvables dans ce projet : ${unknown.join(", ")}`);
+      await data.reorderTasks(db, p.id, task_ids);
+      return ok(data.taskTree((await data.getProject(db, p.id))!.tasks).map((t) => ({
+        id: t.id,
+        title: t.title,
+        subtasks: t.subtasks.map((s) => ({ id: s.id, title: s.title })),
+      })));
     }),
   );
 
   server.registerTool(
     "delete_task",
     {
-      description: "Supprime une tâche.",
+      description: "Supprime une tâche. Ses éventuelles sous-tâches sont conservées et redeviennent des tâches indépendantes.",
       inputSchema: z.object({ task_id: z.string() }),
       annotations: { destructiveHint: true },
     },

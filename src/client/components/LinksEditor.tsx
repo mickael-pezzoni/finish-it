@@ -1,3 +1,4 @@
+import { Globe, Plus, X } from "lucide-react";
 import type { ProjectLink } from "../api";
 
 /** Édite une liste de liens (libellé + URL). Le libellé est facultatif. */
@@ -26,19 +27,15 @@ export function LinksEditor({ value, onChange }: { value: ProjectLink[]; onChang
             inputMode="url"
             onChange={(e) => set(i, { url: e.target.value })}
           />
-          <button type="button" className="ghost small" title="Retirer" onClick={() => remove(i)}>✕</button>
+          <button type="button" className="ghost small" title="Retirer" aria-label="Retirer" onClick={() => remove(i)}><X size={14} /></button>
         </div>
       ))}
-      <button type="button" className="ghost small add-link" onClick={add}>+ Ajouter un lien</button>
+      <button type="button" className="ghost small add-link" onClick={add}><Plus size={14} aria-hidden /> Ajouter un lien</button>
     </div>
   );
 }
 
-const globe = (
-  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-    <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
-  </svg>
-);
+const globe = <Globe size={14} aria-hidden />;
 
 /** Affiche les liens d'un projet comme des pastilles cliquables. */
 function host(url: string) {
