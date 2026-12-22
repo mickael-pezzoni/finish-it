@@ -2,12 +2,16 @@ export type TaskStatus = "todo" | "doing" | "done";
 export type Task = {
   id: string;
   projectId: string;
+  /** Tâche parente, null pour une tâche de premier niveau (un seul niveau de sous-tâches). */
+  parentId: string | null;
   title: string;
   notes: string;
   status: TaskStatus;
   position: number;
+  createdAt: string;
   completedAt: string | null;
 };
+export type TaskPatch = Partial<Pick<Task, "title" | "notes" | "status" | "parentId">>;
 export type ProjectLink = { label: string; url: string };
 export type Project = {
   id: string;
@@ -79,9 +83,9 @@ export const api = {
     return json as Project;
   },
   removeLogo: (id: string) => request<Project>("DELETE", `/projects/${id}/logo`),
-  addTask: (projectId: string, t: { title: string; notes?: string; status?: TaskStatus }) =>
+  addTask: (projectId: string, t: { title: string; notes?: string; status?: TaskStatus; parentId?: string | null }) =>
     request<Task>("POST", `/projects/${projectId}/tasks`, t),
-  updateTask: (id: string, t: Partial<Pick<Task, "title" | "notes" | "status">>) => request<Task>("PATCH", `/tasks/${id}`, t),
+  updateTask: (id: string, t: TaskPatch) => request<Task>("PATCH", `/tasks/${id}`, t),
   deleteTask: (id: string) => request("DELETE", `/tasks/${id}`),
   reorder: (projectId: string, ids: string[]) => request("PUT", `/projects/${projectId}/order`, { ids }),
 };

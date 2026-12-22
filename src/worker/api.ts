@@ -41,6 +41,7 @@ api.use(async (c, next) => {
 
 api.onError((err, c) => {
   if (err instanceof ZodError) return c.json({ error: err.issues.map((i) => i.message).join(" ") }, 400);
+  if (err instanceof data.DataError) return c.json({ error: err.message }, 400);
   console.error(err);
   return c.json({ error: "Erreur serveur" }, 500);
 });

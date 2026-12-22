@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 const now = sql`(unixepoch() * 1000)`;
@@ -48,6 +48,8 @@ export const tasks = sqliteTable(
   {
     id: text("id").primaryKey(),
     projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    /** Tâche parente (un seul niveau). Si elle est supprimée, ses sous-tâches redeviennent indépendantes. */
+    parentId: text("parent_id").references((): AnySQLiteColumn => tasks.id, { onDelete: "set null" }),
     title: text("title").notNull(),
     notes: text("notes").notNull().default(""),
     status: text("status", { enum: TASK_STATUSES }).notNull().default("todo"),
@@ -56,7 +58,7 @@ export const tasks = sqliteTable(
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }),
   },
-  (t) => [index("tasks_project_idx").on(t.projectId, t.position)],
+  (t) => [index("tasks_project_idx").on(t.projectId, t.position), index("tasks_parent_idx").on(t.parentId)],
 );
 
 export type ProjectLink = { label: string; url: string };

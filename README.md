@@ -1,6 +1,7 @@
 # 🏁 Finish it
 
 Suivi de projets perso : des projets (liés ou non à un repo GitHub), chacun avec sa liste de tâches.
+Une tâche peut avoir des sous-tâches (un seul niveau), par exemple un objectif « Mise en production » et les tâches qui y mènent.
 Un seul compte, créé au premier lancement, connexion sans mot de passe par code reçu par mail (Resend). Claude s'y connecte via un serveur MCP protégé par OAuth.
 ## Stack
 
@@ -56,5 +57,10 @@ Côté MCP, l'outil `set_project_logo` prend une **URL d'image publique** : le W
 
 ## Outils MCP
 
-`list_projects`, `get_project`, `create_project`, `update_project`, `delete_project`, `add_tasks`, `update_task`, `delete_task`.
+`list_projects`, `get_project`, `create_project`, `update_project`, `delete_project`, `add_tasks`, `update_task`, `reorder_tasks`, `delete_task`,
+`set_project_logo`, `remove_project_logo`.
 Un projet se désigne par son id ou son nom exact.
+
+Sous-tâches : `add_tasks` accepte `subtasks` (créer un objectif et ses tâches d'un coup) ou `parent_id` (rattacher à une tâche existante),
+`update_task` accepte `parent_id` (`null` pour détacher) et `get_project` renvoie les tâches en arbre (`subtasks`).
+Supprimer une tâche parente ne supprime pas ses sous-tâches : elles redeviennent indépendantes.
