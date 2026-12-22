@@ -25,8 +25,8 @@ const FILTERS: [Filter, string][] = [
 const PARENT_COLORS = ["#6366f1", "#0ea5e9", "#ec4899", "#14b8a6", "#8b5cf6", "#f97316", "#84cc16", "#ef4444"];
 function parentColors(tasks: Task[]) {
   const ids = new Set(tasks.map((t) => t.parentId));
-  // Triées par date de création : réordonner la liste ne change pas les couleurs.
-  const parents = tasks.filter((t) => ids.has(t.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // Triées par date de création (puis id, car un lot créé par le MCP partage la même seconde) : réordonner la liste ne change pas les couleurs.
+  const parents = tasks.filter((t) => ids.has(t.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   return new Map(parents.map((p, i) => [p.id, PARENT_COLORS[i % PARENT_COLORS.length]]));
 }
 const colorVar = (color: string | undefined) => (color ? ({ "--parent": color } as CSSProperties) : undefined);
