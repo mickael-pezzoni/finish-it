@@ -63,13 +63,9 @@ export function useGithub(projectId: string, repoUrl: string | null | undefined)
   return { data, error };
 }
 
-/** Dernière version du repo : la dernière release, sinon la dernière préversion, sinon le tag au plus grand numéro. */
+/** Dernière version du repo, en petit tag à côté du nom du projet. */
 export function LatestVersion({ data }: { data: GithubStatus | null }) {
-  const versions = data?.versions ?? [];
-  const latest =
-    versions.find((v) => v.kind === "release") ??
-    versions.find((v) => v.kind === "prerelease") ??
-    [...versions].sort((a, b) => b.tag.localeCompare(a.tag, undefined, { numeric: true }))[0];
+  const latest = data?.latestVersion;
   if (!latest) return null;
   return (
     <a className="tag version-tag" href={latest.url} target="_blank" rel="noreferrer" title={`Dernière version : ${latest.name}${latest.at ? ` (${ago(latest.at)})` : ""}`}>

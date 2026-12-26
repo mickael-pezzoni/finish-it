@@ -59,7 +59,7 @@ Côté MCP, l'outil `set_project_logo` prend une **URL d'image publique** : le W
 
 La page d'un projet lié à un repo github.com affiche ses issues ouvertes, ses PR ouvertes (avec leur CI) et la dernière
 exécution de chaque workflow GitHub Actions sur la branche par défaut, ainsi que ses releases et ses tags. L'app n'écrit jamais sur GitHub.
-La page se rafraîchit toutes les 15 s tant que l'onglet est visible. Seule la CI GitHub Actions est lue, pas les CI externes.
+La page se rafraîchit toutes les 15 s tant que l'onglet est visible (les versions, toutes les 5 min). Seule la CI GitHub Actions est lue, pas les CI externes.
 
 Une ou plusieurs PR peuvent être rattachées à une tâche (table `task_prs`), depuis la fenêtre de la tâche ou via le MCP
 (`prs` dans `add_tasks`, `add_prs` / `remove_prs` dans `update_task`) : `#12`, `owner/repo#12` ou l'URL. Leur titre, leurs branches

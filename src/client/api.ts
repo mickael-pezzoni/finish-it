@@ -30,6 +30,7 @@ export type ProjectSummary = Project & { taskCount: number; doneCount: number; d
 export type ProjectDetail = Project & { tasks: Task[] };
 export type CiState = "success" | "failure" | "running" | "neutral";
 export type GithubItem = { number: number; title: string; url: string; author: string; updatedAt: string };
+export type GithubVersion = { tag: string; name: string; url: string; kind: "release" | "prerelease" | "tag"; at: string | null };
 /** Suivi du repo GitHub lié ; une partie à null est inaccessible (voir warnings). */
 export type GithubStatus = {
   repo: string;
@@ -38,7 +39,8 @@ export type GithubStatus = {
   issues: (GithubItem & { labels: string[] })[] | null;
   pulls: (GithubItem & { draft: boolean; ci: CiState | null; head: string; base: string })[] | null;
   ci: { name: string; state: CiState; url: string; at: string }[] | null;
-  versions: { tag: string; name: string; url: string; kind: "release" | "prerelease" | "tag"; at: string | null }[] | null;
+  versions: GithubVersion[] | null;
+  latestVersion: GithubVersion | null;
   moreIssues: boolean;
   morePulls: boolean;
   warnings: string[];
