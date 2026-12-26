@@ -186,7 +186,7 @@ api.put("/projects/:id/order", async (c) => {
 });
 api.patch("/tasks/:id", async (c) => {
   const db = c.get("db");
-  const patch = await c.req.json();
+  const patch = await c.req.json<Parameters<typeof data.updateTask>[2]>();
   const task = await data.updateTask(db, c.req.param("id"), patch);
   if (!task) return c.json({ error: "Tâche introuvable" }, 404);
   if (!patch.addPrs?.length) return c.json(task);
