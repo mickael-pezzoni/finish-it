@@ -312,3 +312,5 @@ img.logo { border: 1px solid var(--border); object-fit: contain; }
 .pr-chip .ci svg { display: block; width: 13px; height: 13px; }
 .pr-title { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-base { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-tag { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; font-weight: 500; letter-spacing: 0; vertical-align: middle; background: var(--surface); }
+.version-tag:hover { color: var(--text); border-color: var(--muted); }

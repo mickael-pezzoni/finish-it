@@ -63,6 +63,21 @@ export function useGithub(projectId: string, repoUrl: string | null | undefined)
   return { data, error };
 }
 
+/** Dernière version du repo : la dernière release, sinon la dernière préversion, sinon le tag au plus grand numéro. */
+export function LatestVersion({ data }: { data: GithubStatus | null }) {
+  const versions = data?.versions ?? [];
+  const latest =
+    versions.find((v) => v.kind === "release") ??
+    versions.find((v) => v.kind === "prerelease") ??
+    [...versions].sort((a, b) => b.tag.localeCompare(a.tag, undefined, { numeric: true }))[0];
+  if (!latest) return null;
+  return (
+    <a className="tag version-tag" href={latest.url} target="_blank" rel="noreferrer" title={`Dernière version : ${latest.name}${latest.at ? ` (${ago(latest.at)})` : ""}`}>
+      <Tag size={12} aria-hidden /> {latest.tag}
+    </a>
+  );
+}
+
 /** Issues, PR, CI et versions du repo lié, en lecture seule. */
 export function GithubPanel({ data, error, tasks, onOpenTask }: GithubState & { tasks: Task[]; onOpenTask: (t: Task) => void }) {
   return (

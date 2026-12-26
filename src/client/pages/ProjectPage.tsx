@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { api, type GithubStatus, type ProjectDetail, type ProjectLink, type Task, type TaskPatch, type TaskStatus } from "../api";
 import { Progress } from "../components/Progress";
-import { GithubPanel, isGithubRepo, useGithub } from "../components/GithubPanel";
+import { GithubPanel, isGithubRepo, LatestVersion, useGithub } from "../components/GithubPanel";
 import { RepoLink } from "../components/RepoLink";
 import { Logo } from "../components/Logo";
 import { Links, LinksEditor } from "../components/LinksEditor";
@@ -134,7 +134,7 @@ export function ProjectPage({ id }: { id: string }) {
             <div className="project-id-row">
               <Logo project={project} size={56} />
               <div className="project-id">
-                <h1>{project.name}</h1>
+                <h1>{project.name} <LatestVersion data={github.data} /></h1>
                 <div className="meta">
                   {project.repoUrl ? <RepoLink url={project.repoUrl} /> : <span className="muted small-text">Sans repo</span>}
                   {project.archived && <span className="tag">Archivé</span>}
