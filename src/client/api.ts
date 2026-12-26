@@ -38,6 +38,7 @@ export type GithubStatus = {
   issues: (GithubItem & { labels: string[] })[] | null;
   pulls: (GithubItem & { draft: boolean; ci: CiState | null; head: string; base: string })[] | null;
   ci: { name: string; state: CiState; url: string; at: string }[] | null;
+  versions: { tag: string; name: string; url: string; kind: "release" | "prerelease" | "tag"; at: string | null }[] | null;
   moreIssues: boolean;
   morePulls: boolean;
   warnings: string[];
