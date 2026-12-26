@@ -53,7 +53,7 @@ Quand tu travailles sur un repo et que l'utilisateur veut utiliser Finish it, su
 5. Note dans notes ce qui reste à faire ou bloque, et ajoute en todo les suites repérées en chemin.
 
 Sous-tâches (un seul niveau) : une tâche parente pour un objectif, ex. « Mise en production », et les tâches qui y mènent dessous.
-get_github_status donne les issues, les PR et la CI du repo, en lecture seule. Ne supprime rien sans demande explicite.`;
+get_github_status donne les issues, les PR, la CI et les versions (releases, tags) du repo, en lecture seule. Ne supprime rien sans demande explicite.`;
 
 function createServer() {
   const server = new McpServer({ name: "finish-it", version: "1.0.0" }, {
@@ -94,7 +94,7 @@ function createServer() {
     {
       description:
         "État GitHub du repo lié à un projet, en lecture seule : issues ouvertes, PR ouvertes avec leurs branches et leur CI, et dernière exécution " +
-        "de chaque workflow GitHub Actions sur la branche par défaut. taskPrs : état des PR rattachées aux tâches du projet.",
+        "de chaque workflow GitHub Actions sur la branche par défaut, releases et tags (versions). taskPrs : état des PR rattachées aux tâches du projet.",
       inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },

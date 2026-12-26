@@ -10,6 +10,8 @@ export type CiState = "success" | "failure" | "running" | "neutral";
 export type CiRun = { name: string; state: CiState; url: string; at: string };
 export type GithubItem = { number: number; title: string; url: string; author: string; updatedAt: string };
 export type GithubPull = GithubItem & { draft: boolean; ci: CiState | null; head: string; base: string };
+/** Une release GitHub, ou un simple tag sans release (alors sans date : GitHub ne la donne pas dans la liste). */
+export type GithubVersion = { tag: string; name: string; url: string; kind: "release" | "prerelease" | "tag"; at: string | null };
 export type GithubStatus = {
   repo: string;
   url: string;
@@ -19,6 +21,9 @@ export type GithubStatus = {
   pulls: GithubPull[] | null;
   /** Dernière exécution de chaque workflow sur la branche par défaut. */
   ci: CiRun[] | null;
+  /** Releases, de la plus récente à la plus ancienne, puis tags sans release, du plus grand numéro au plus petit. */
+  versions: GithubVersion[] | null;
+  latestVersion: GithubVersion | null;
   /** Vrai quand la liste est tronquée : il y en a davantage sur GitHub. */
   moreIssues: boolean;
   morePulls: boolean;
@@ -30,6 +35,9 @@ const API = "https://api.github.com";
 const CACHE_MS = 10_000;
 const ISSUES_MAX = 50;
 const PULLS_MAX = 20;
+const RELEASES_MAX = 30;
+/** Les versions changent rarement : relues moins souvent, pour ménager le quota d'appels GitHub (5 000 par heure). */
+const VERSIONS_CACHE_MS = 5 * 60_000;
 
 /** Échec de l'appel à GitHub, avec un message à afficher tel quel. */
 export class GithubError extends DataError {
@@ -66,6 +74,7 @@ type RawItem = {
   user: { login: string } | null; labels: { name: string }[]; pull_request?: unknown;
 };
 type RawPull = RawItem & { draft: boolean; head: { sha: string; ref: string }; base: { ref: string } };
+type RawRelease = { tag_name: string; name: string | null; html_url: string; draft: boolean; prerelease: boolean; published_at: string | null };
 type RawRun = {
   name: string | null; workflow_id: number; event: string; head_sha: string;
   status: string; conclusion: string | null; html_url: string; updated_at: string;
@@ -89,32 +98,94 @@ function combine(states: CiState[]): CiState | null {
   return (["failure", "running", "success", "neutral"] as const).find((s) => states.includes(s)) ?? null;
 }
 
+/** Lit une partie du suivi. Une partie inaccessible (droit manquant sur le jeton...) donne null et n'empêche pas d'afficher les autres. */
+type ReadPart = <T>(label: string, permission: string, path: string) => Promise<T | null>;
+
+/** Numéro de version d'un tag (v1.2.3, 1.2, v2.0.0-rc.1), null pour les autres noms (nightly...). */
+function parseVersion(tag: string) {
+  const m = tag.match(/^v?(\d+(?:\.\d+){0,3})(?:-([\w.-]+))?(?:\+.*)?$/i);
+  return m && { numbers: m[1].split(".").map(Number), pre: m[2] ?? "" };
+}
+
+/** Tri du plus grand numéro au plus petit : 1.10 avant 1.9, 1.0.0 avant 1.0.0-rc.1, les noms sans numéro à la fin. */
+export function compareVersions(a: string, b: string) {
+  const [x, y] = [parseVersion(a), parseVersion(b)];
+  if (!x || !y) return Number(!x) - Number(!y);
+  for (let i = 0; i < 4; i++) {
+    const diff = (y.numbers[i] ?? 0) - (x.numbers[i] ?? 0);
+    if (diff) return diff;
+  }
+  if (!x.pre || !y.pre) return Number(!!x.pre) - Number(!!y.pre);
+  return y.pre.localeCompare(x.pre, "en", { numeric: true });
+}
+
+/**
+ * Dernière version : le plus grand numéro, préversions seulement s'il n'y a rien d'autre. Le numéro plutôt que la date,
+ * car un correctif 1.9.5 peut sortir après la 2.0.0. Sans aucun numéro, la release la plus récente.
+ */
+export function latestVersion(versions: GithubVersion[]): GithubVersion | null {
+  const numbered = versions.filter((v) => parseVersion(v.tag)).sort((a, b) => compareVersions(a.tag, b.tag));
+  return (
+    numbered.find((v) => v.kind !== "prerelease" && !parseVersion(v.tag)!.pre) ??
+    numbered[0] ??
+    versions.find((v) => v.kind !== "tag") ??
+    null
+  );
+}
+
+const versionsCache = new Map<string, { at: number; value: GithubVersion[] }>();
+
+async function getVersions(repo: string, part: ReadPart): Promise<GithubVersion[] | null> {
+  const key = repo.toLowerCase();
+  const hit = versionsCache.get(key);
+  if (hit && Date.now() - hit.at < VERSIONS_CACHE_MS) return hit.value;
+  const rawReleases = await part<RawRelease[]>("Versions", "Contents", `/releases?per_page=${RELEASES_MAX}`);
+  if (!rawReleases) return null;
+  const rawTags = await part<{ name: string }[]>("Tags", "Contents", "/tags?per_page=100");
+  const releases = rawReleases.filter((r) => !r.draft).map((r): GithubVersion => ({
+    tag: r.tag_name, name: r.name || r.tag_name, url: r.html_url, kind: r.prerelease ? "prerelease" : "release", at: r.published_at,
+  }));
+  if (!rawTags) return releases.length ? releases : null;
+  // Liste de releases tronquée : un vieux tag peut avoir une release qu'on n'a pas lue, on ne garde que les plus récents.
+  const newest = rawReleases.length === RELEASES_MAX ? latestVersion(releases) : null;
+  const tags = rawTags
+    .map((t) => t.name)
+    .filter((name) => !releases.some((r) => r.tag === name) && (!newest || compareVersions(name, newest.tag) < 0))
+    .sort(compareVersions)
+    .map((name): GithubVersion => ({
+      tag: name, name, url: `https://github.com/${repo}/releases/tag/${encodeURIComponent(name)}`, kind: "tag", at: null,
+    }));
+  const value = [...releases, ...tags];
+  versionsCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 async function load(token: string, repo: string): Promise<GithubStatus> {
   const warnings: string[] = [];
-  /** Une partie inaccessible (droit manquant sur le jeton...) n'empêche pas d'afficher les autres. */
-  const part = async <T>(label: string, path: string): Promise<T | null> => {
+  const part: ReadPart = async <T>(label: string, permission: string, path: string) => {
     try {
       return await gh<T>(token, `/repos/${repo}${path}`);
     } catch (e) {
       if (!(e instanceof GithubError) || e.status === 401 || e.status === 429) throw e;
       if (e.status === 410) return null; // issues désactivées sur ce repo
-      warnings.push(e.status === 403 || e.status === 404 ? `${label} : le jeton GitHub n'a pas accès.` : `${label} : ${e.message}`);
+      warnings.push(e.status === 403 || e.status === 404 ? `${label} : le jeton GitHub n'a pas la permission « ${permission} » (Read-only).` : `${label} : ${e.message}`);
       return null;
     }
   };
 
-  const [info, rawIssues, rawPulls] = await Promise.all([
+  const [info, rawIssues, rawPulls, versions] = await Promise.all([
     gh<{ full_name: string; html_url: string; default_branch: string }>(token, `/repos/${repo}`).catch((e) => {
       if (e instanceof GithubError && (e.status === 404 || e.status === 403))
         throw new GithubError(`Repo ${repo} introuvable, ou non autorisé pour le jeton GitHub.`, e.status);
       throw e;
     }),
-    part<RawItem[]>("Issues", `/issues?state=open&sort=updated&per_page=${ISSUES_MAX}`),
-    part<RawPull[]>("PR", `/pulls?state=open&sort=updated&direction=desc&per_page=${PULLS_MAX}`),
+    part<RawItem[]>("Issues", "Issues", `/issues?state=open&sort=updated&per_page=${ISSUES_MAX}`),
+    part<RawPull[]>("PR", "Pull requests", `/pulls?state=open&sort=updated&direction=desc&per_page=${PULLS_MAX}`),
+    getVersions(repo, part),
   ]);
   const branch = encodeURIComponent(info.default_branch);
   const [mainRuns, prRuns] = await Promise.all([
-    part<{ workflow_runs: RawRun[] }>("CI", `/actions/runs?branch=${branch}&per_page=20`),
+    part<{ workflow_runs: RawRun[] }>("CI", "Actions", `/actions/runs?branch=${branch}&per_page=20`),
     // La même erreur est déjà signalée par l'appel précédent.
     rawPulls?.length
       ? gh<{ workflow_runs: RawRun[] }>(token, `/repos/${repo}/actions/runs?per_page=40`).catch(() => null)
@@ -140,6 +211,8 @@ async function load(token: string, repo: string): Promise<GithubStatus> {
           name: r.name ?? "Workflow", state: runState(r), url: r.html_url, at: r.updated_at,
         }))
       : null,
+    versions,
+    latestVersion: latestVersion(versions ?? []),
     moreIssues: rawIssues?.length === ISSUES_MAX,
     morePulls: rawPulls?.length === PULLS_MAX,
     warnings,

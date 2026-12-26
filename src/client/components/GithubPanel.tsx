@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { CircleCheck, CircleDot, CircleMinus, CircleX, GitPullRequest, GitPullRequestDraft, ListChecks, LoaderCircle, type LucideIcon } from "lucide-react";
+import { CircleCheck, CircleDot, CircleMinus, CircleX, GitPullRequest, GitPullRequestDraft, ListChecks, LoaderCircle, Rocket, Tag, type LucideIcon } from "lucide-react";
 import { api, type CiState, type GithubStatus, type Task } from "../api";
 import { samePr } from "./TaskPrs";
 
@@ -63,7 +63,18 @@ export function useGithub(projectId: string, repoUrl: string | null | undefined)
   return { data, error };
 }
 
-/** Issues, PR et CI du repo lié, en lecture seule. */
+/** Dernière version du repo, en petit tag à côté du nom du projet. */
+export function LatestVersion({ data }: { data: GithubStatus | null }) {
+  const latest = data?.latestVersion;
+  if (!latest) return null;
+  return (
+    <a className="tag version-tag" href={latest.url} target="_blank" rel="noreferrer" title={`Dernière version : ${latest.name}${latest.at ? ` (${ago(latest.at)})` : ""}`}>
+      <Tag size={12} aria-hidden /> {latest.tag}
+    </a>
+  );
+}
+
+/** Issues, PR, CI et versions du repo lié, en lecture seule. */
 export function GithubPanel({ data, error, tasks, onOpenTask }: GithubState & { tasks: Task[]; onOpenTask: (t: Task) => void }) {
   return (
     <section className="github" aria-label="GitHub">
@@ -93,10 +104,21 @@ export function GithubPanel({ data, error, tasks, onOpenTask }: GithubState & { 
                 ))} />
             ))} />
           )}
-          {data.ci && (
-            <Column title={`CI sur ${data.defaultBranch}`} href={`${data.url}/actions`} empty="Aucune exécution GitHub Actions" rows={data.ci.map((r) => (
-              <Row key={r.url} href={r.url} icon={<CiIcon state={r.state} />} title={r.name} sub={ago(r.at)} />
-            ))} />
+          {(data.ci || data.versions) && (
+            <div className="github-stack">
+              {data.ci && (
+                <Column title={`CI sur ${data.defaultBranch}`} href={`${data.url}/actions`} empty="Aucune exécution GitHub Actions" rows={data.ci.map((r) => (
+                  <Row key={r.url} href={r.url} icon={<CiIcon state={r.state} />} title={r.name} sub={ago(r.at)} />
+                ))} />
+              )}
+              {data.versions && (
+                <Column title="Versions" href={`${data.url}/releases`} empty="Aucune release ni tag" rows={data.versions.map((v) => (
+                  <Row key={v.tag} href={v.url} title={v.name}
+                    icon={v.kind === "tag" ? <Tag className="muted" size={15} aria-hidden /> : <Rocket className={v.kind === "release" ? "gh-open" : "muted"} size={15} aria-hidden />}
+                    sub={[v.name !== v.tag && v.tag, { release: "release", prerelease: "préversion", tag: "tag" }[v.kind], v.at && ago(v.at)].filter(Boolean).join(" · ")} />
+                ))} />
+              )}
+            </div>
           )}
         </div>
       )}
