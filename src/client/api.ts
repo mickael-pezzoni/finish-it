@@ -25,6 +25,21 @@ export type Project = {
 };
 export type ProjectSummary = Project & { taskCount: number; doneCount: number; doingCount: number };
 export type ProjectDetail = Project & { tasks: Task[] };
+export type CiState = "success" | "failure" | "running" | "neutral";
+export type GithubItem = { number: number; title: string; url: string; author: string; updatedAt: string };
+/** Suivi du repo GitHub lié ; une partie à null est inaccessible (voir warnings). */
+export type GithubStatus = {
+  repo: string;
+  url: string;
+  defaultBranch: string;
+  issues: (GithubItem & { labels: string[] })[] | null;
+  pulls: (GithubItem & { draft: boolean; ci: CiState | null })[] | null;
+  ci: { name: string; state: CiState; url: string; at: string }[] | null;
+  moreIssues: boolean;
+  morePulls: boolean;
+  warnings: string[];
+  fetchedAt: string;
+};
 export type AppState = { setupDone: boolean; user: { id: number; email: string } | null; mcpUrl: string };
 
 export const logoUrl = (p: { id: string; logoKey: string | null }) =>
@@ -68,6 +83,7 @@ export const api = {
   logout: () => request("POST", "/logout"),
   projects: (archived = false) => request<ProjectSummary[]>("GET", `/projects${archived ? "?archived=1" : ""}`),
   project: (id: string) => request<ProjectDetail>("GET", `/projects/${id}`),
+  github: (id: string) => request<GithubStatus>("GET", `/projects/${id}/github`),
   createProject: (p: { name: string; description?: string; repoUrl?: string | null; links?: ProjectLink[] }) =>
     request<Project>("POST", "/projects", p),
   updateProject: (id: string, p: Partial<Pick<Project, "name" | "description" | "repoUrl" | "links" | "archived">>) =>

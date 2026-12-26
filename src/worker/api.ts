@@ -17,6 +17,7 @@ import {
 import { getDb, type Db } from "./db";
 import { sendLoginCode } from "./mail";
 import * as data from "./data";
+import { getGithubStatus, GithubError } from "./github";
 import { projects } from "./schema";
 import { eq } from "drizzle-orm";
 import { LogoError, LOGO_MAX_BYTES, removeLogo, storeLogo } from "./logo";
@@ -41,6 +42,7 @@ api.use(async (c, next) => {
 
 api.onError((err, c) => {
   if (err instanceof ZodError) return c.json({ error: err.issues.map((i) => i.message).join(" ") }, 400);
+  if (err instanceof GithubError) return c.json({ error: err.message }, 502);
   if (err instanceof data.DataError) return c.json({ error: err.message }, 400);
   console.error(err);
   return c.json({ error: "Erreur serveur" }, 500);
@@ -126,6 +128,12 @@ api.delete("/projects/:id", async (c) => {
   if (!(await data.deleteProject(db, id))) return c.json({ error: "Projet introuvable" }, 404);
   if (row?.logoKey) await c.env.LOGOS.delete(row.logoKey);
   return c.json({ ok: true });
+});
+
+/** Issues, PR et CI du repo lié, en lecture seule (voir github.ts). */
+api.get("/projects/:id/github", async (c) => {
+  const [row] = await c.get("db").select({ repoUrl: projects.repoUrl }).from(projects).where(eq(projects.id, c.req.param("id")));
+  return row ? c.json(await getGithubStatus(c.env, row.repoUrl)) : c.json({ error: "Projet introuvable" }, 404);
 });
 
 // Logos : stockés dans un bucket R2 privé, servis uniquement par ce Worker aux utilisateurs connectés.

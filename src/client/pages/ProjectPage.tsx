@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { api, type ProjectDetail, type ProjectLink, type Task, type TaskPatch, type TaskStatus } from "../api";
 import { Progress } from "../components/Progress";
+import { GithubPanel } from "../components/GithubPanel";
 import { RepoLink } from "../components/RepoLink";
 import { Logo } from "../components/Logo";
 import { Links, LinksEditor } from "../components/LinksEditor";
@@ -147,6 +148,9 @@ export function ProjectPage({ id }: { id: string }) {
             </div>
           </div>
           <Links links={project.links} />
+          {project.repoUrl && /^https:\/\/github\.com\/[^/]+\/[^/]+/i.test(project.repoUrl) && (
+            <GithubPanel key={project.repoUrl} projectId={project.id} />
+          )}
         </>
       )}
 

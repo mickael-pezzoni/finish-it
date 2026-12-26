@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { z, ZodError } from "zod";
 import { getDb, type Db } from "./db";
 import * as data from "./data";
+import { getGithubStatus } from "./github";
 import { LogoError, removeLogo, storeLogoFromBase64, storeLogoFromUrl } from "./logo";
 import { projects, TASK_STATUSES } from "./schema";
 
@@ -64,6 +65,21 @@ function createServer() {
     safe(async ({ project }, db) => {
       const p = await resolveProject(db, project);
       return p ? ok({ ...p, tasks: data.taskTree(p.tasks) }) : fail(`Projet introuvable : ${project}`);
+    }),
+  );
+
+  server.registerTool(
+    "get_github_status",
+    {
+      description:
+        "État GitHub du repo lié à un projet, en lecture seule : issues ouvertes, PR ouvertes avec leur CI, et dernière exécution " +
+        "de chaque workflow GitHub Actions sur la branche par défaut.",
+      inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    safe(async ({ project }, db) => {
+      const p = await resolveProject(db, project);
+      return p ? ok(await getGithubStatus(env, p.repoUrl)) : fail(`Projet introuvable : ${project}`);
     }),
   );
 
