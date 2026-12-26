@@ -3,13 +3,14 @@ import {
   Archive, ArchiveRestore, ArrowRight, ChevronDown, ChevronRight, Columns3, CornerDownRight, GripVertical, ImagePlus,
   List, Pencil, Plus, StickyNote, Target, Trash2, X,
 } from "lucide-react";
-import { api, type ProjectDetail, type ProjectLink, type Task, type TaskPatch, type TaskStatus } from "../api";
+import { api, type GithubStatus, type ProjectDetail, type ProjectLink, type Task, type TaskPatch, type TaskStatus } from "../api";
 import { Progress } from "../components/Progress";
-import { GithubPanel } from "../components/GithubPanel";
+import { GithubPanel, isGithubRepo, useGithub } from "../components/GithubPanel";
 import { RepoLink } from "../components/RepoLink";
 import { Logo } from "../components/Logo";
 import { Links, LinksEditor } from "../components/LinksEditor";
 import { NEXT_STATUS, STATUS_LABEL, STATUSES, StatusButton, StatusIcon } from "../components/Status";
+import { PrChips } from "../components/TaskPrs";
 import { AddSubtask, TaskDialog } from "../components/TaskDialog";
 import { navigate } from "../router";
 
@@ -47,6 +48,13 @@ export function ProjectPage({ id }: { id: string }) {
 
   const load = useCallback(() => api.project(id).then(setProject, (e) => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
+  const github = useGithub(id, project?.repoUrl);
+  // Reporte sur les tâches l'état des PR lu à chaque rafraîchissement, sans toucher aux rattachements.
+  useEffect(() => {
+    const fresh = new Map(github.data?.taskPrs.map((pr) => [pr.url, pr]));
+    if (fresh.size)
+      setProject((p) => p && { ...p, tasks: p.tasks.map((t) => (t.prs.length ? { ...t, prs: t.prs.map((pr) => fresh.get(pr.url) ?? pr) } : t)) });
+  }, [github.data]);
 
   if (error) return <p className="error">{error}</p>;
   if (!project) return <p className="muted">Chargement…</p>;
@@ -65,6 +73,10 @@ export function ProjectPage({ id }: { id: string }) {
   };
   const addTask = async (title: string, parentId: string | null = null) => {
     await run(api.addTask(project.id, { title, parentId }).then((t) => setTasks((ts) => [...ts, t])));
+  };
+  const changePrs = async (task: Task, change: { addPrs?: string[]; removePrs?: string[] }) => {
+    const { prs } = await api.updateTaskPrs(task.id, change);
+    setTasks((ts) => ts.map((t) => (t.id === task.id ? { ...t, prs } : t)));
   };
   const removeTask = (task: Task) => {
     const n = tasks.filter((t) => t.parentId === task.id).length;
@@ -148,9 +160,7 @@ export function ProjectPage({ id }: { id: string }) {
             </div>
           </div>
           <Links links={project.links} />
-          {project.repoUrl && /^https:\/\/github\.com\/[^/]+\/[^/]+/i.test(project.repoUrl) && (
-            <GithubPanel key={project.repoUrl} projectId={project.id} />
-          )}
+          {isGithubRepo(project.repoUrl) && <GithubPanel {...github} tasks={tasks} onOpenTask={(t) => setOpenTaskId(t.id)} />}
         </>
       )}
 
@@ -158,7 +168,7 @@ export function ProjectPage({ id }: { id: string }) {
       {taskError && <p className="error" role="alert">{taskError}</p>}
 
       {view === "board" ? (
-        <Board tasks={tasks} colors={colors} onStatus={(t, status) => updateTask(t, { status })} onOpen={(t) => setOpenTaskId(t.id)} />
+        <Board tasks={tasks} github={github.data} colors={colors} onStatus={(t, status) => updateTask(t, { status })} onOpen={(t) => setOpenTaskId(t.id)} />
       ) : (
         <>
           <div className="filters">
@@ -177,6 +187,7 @@ export function ProjectPage({ id }: { id: string }) {
                   key={g.task.id}
                   {...g}
                   color={colors.get(g.task.id)}
+                  github={github.data}
                   onUpdate={updateTask}
                   onOpen={(t) => setOpenTaskId(t.id)}
                   onMove={move}
@@ -193,7 +204,9 @@ export function ProjectPage({ id }: { id: string }) {
           key={openTask.id}
           task={openTask}
           tasks={tasks}
+          github={github.data}
           onUpdate={updateTask}
+          onPrs={changePrs}
           onRemove={removeTask}
           onAddSubtask={(parent, title) => addTask(title, parent.id)}
           onOpen={(t) => setOpenTaskId(t.id)}
@@ -207,11 +220,13 @@ export function ProjectPage({ id }: { id: string }) {
 /** Kanban simple : une colonne par statut, on glisse une carte pour changer son statut. */
 function Board({
   tasks,
+  github,
   colors,
   onStatus,
   onOpen,
 }: {
   tasks: Task[];
+  github: GithubStatus | null;
   colors: Map<string, string>;
   onStatus: (t: Task, status: TaskStatus) => void;
   onOpen: (t: Task) => void;
@@ -264,6 +279,7 @@ function Board({
                         <button className="icon-btn" title={`Passer en « ${STATUS_LABEL[NEXT_STATUS[col]]} »`} aria-label={`Passer en « ${STATUS_LABEL[NEXT_STATUS[col]]} »`} onClick={() => onStatus(t, NEXT_STATUS[col])}><ArrowRight size={16} /></button>
                       )}
                     </div>
+                    {t.prs.length > 0 && <div className="pr-chips"><PrChips prs={t.prs} github={github} /></div>}
                     {children.length > 0 && <SubProgress tasks={children} />}
                   </div>
                 );
@@ -314,6 +330,7 @@ function TaskGroup({
   all,
   shown,
   color,
+  github,
   onUpdate,
   onOpen,
   onMove,
@@ -323,6 +340,7 @@ function TaskGroup({
   all: Task[];
   shown: Task[];
   color: string | undefined;
+  github: GithubStatus | null;
   onUpdate: (t: Task, patch: TaskPatch) => void;
   onOpen: (t: Task) => void;
   onMove: (dragId: string, overId: string) => void;
@@ -330,7 +348,7 @@ function TaskGroup({
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [adding, setAdding] = useState(false);
-  const row = { onUpdate, onOpen, onMove };
+  const row = { github, onUpdate, onOpen, onMove };
   return (
     <li className={`task-group${all.length ? " is-parent" : ""}`} style={colorVar(color)}>
       <TaskRow
@@ -359,6 +377,7 @@ function TaskRow({
   task,
   subtasks = [],
   collapsed,
+  github,
   onToggle,
   onAdd,
   onUpdate,
@@ -368,6 +387,7 @@ function TaskRow({
   task: Task;
   subtasks?: Task[];
   collapsed?: boolean;
+  github: GithubStatus | null;
   onToggle?: () => void;
   /** Absent pour une sous-tâche : un seul niveau. */
   onAdd?: () => void;
@@ -393,6 +413,7 @@ function TaskRow({
         <span className="title-text">{task.title}</span>
         {task.notes && <StickyNote className="has-notes" size={14} aria-label="Notes" />}
       </button>
+      {task.prs.length > 0 && <span className="pr-chips"><PrChips prs={task.prs} github={github} /></span>}
       {isParent && <SubProgress tasks={subtasks} />}
       <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
       <div className="task-actions">

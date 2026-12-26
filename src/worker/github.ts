@@ -1,4 +1,7 @@
-import { DataError } from "./data";
+import { and, eq, isNull, ne, or } from "drizzle-orm";
+import { DataError, parseGithubRepo } from "./data";
+import type { Db } from "./db";
+import { taskPrs, tasks, type TaskPr } from "./schema";
 
 /** Suivi GitHub en lecture seule : issues, PR et CI (GitHub Actions) d'un repo. Aucun appel d'écriture ici. */
 
@@ -31,13 +34,6 @@ export class GithubError extends DataError {
   constructor(message: string, public status = 0) {
     super(message);
   }
-}
-
-/** Extrait owner/repo d'un lien github.com, null pour tout autre lien. */
-export function parseGithubRepo(repoUrl: string | null): string | null {
-  const m = repoUrl?.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)/i);
-  if (!m || [m[1], m[2]].some((s) => s === "." || s === "..")) return null;
-  return `${m[1]}/${m[2].replace(/\.git$/, "")}`;
 }
 
 async function gh<T>(token: string, path: string): Promise<T> {
@@ -147,13 +143,15 @@ async function load(token: string, repo: string): Promise<GithubStatus> {
   };
 }
 
+const getToken = (env: Env) => (env as { GITHUB_TOKEN?: string }).GITHUB_TOKEN;
+
 /** Petit cache en mémoire : évite de rappeler GitHub si plusieurs onglets (ou Claude) demandent le même repo. */
 const cache = new Map<string, { at: number; value: GithubStatus }>();
 
 export async function getGithubStatus(env: Env, repoUrl: string | null): Promise<GithubStatus> {
   const repo = parseGithubRepo(repoUrl);
   if (!repo) throw new GithubError("Ce projet n'est pas lié à un repo GitHub.");
-  const token = (env as { GITHUB_TOKEN?: string }).GITHUB_TOKEN;
+  const token = getToken(env);
   if (!token) throw new GithubError("GitHub n'est pas encore connecté : ajoute le secret GITHUB_TOKEN sur le Worker.");
   const key = repo.toLowerCase();
   const hit = cache.get(key);
@@ -161,4 +159,56 @@ export async function getGithubStatus(env: Env, repoUrl: string | null): Promise
   const value = await load(token, repo);
   cache.set(key, { at: Date.now(), value });
   return value;
+}
+
+const PR_LOOKUPS_MAX = 10;
+
+/**
+ * Met à jour le titre et l'état des PR rattachées aux tâches d'un projet, puis les renvoie toutes.
+ * Une PR mergée ne change plus : elle n'est pas relue. Une PR fermée n'est relue que si elle réapparaît dans openPulls.
+ * Sans jeton, ou si GitHub échoue, les valeurs enregistrées restent telles quelles.
+ */
+export async function syncTaskPrs(env: Env, db: Db, projectId: string, openPulls: GithubItem[] = []): Promise<TaskPr[]> {
+  const inProject = eq(tasks.projectId, projectId);
+  const select = () =>
+    db
+      .selectDistinct({ url: taskPrs.url, title: taskPrs.title, state: taskPrs.state })
+      .from(taskPrs)
+      .innerJoin(tasks, eq(tasks.id, taskPrs.taskId));
+  const token = getToken(env);
+  if (token) {
+    const pending = await select().where(and(inProject, or(isNull(taskPrs.state), ne(taskPrs.state, "merged"))));
+    const open = new Map(openPulls.map((p) => [p.url.toLowerCase(), p.title]));
+    const updates: { url: string; title: string; state: NonNullable<TaskPr["state"]> }[] = [];
+    const lookups: string[] = [];
+    // Les PR ouvertes d'abord : une PR introuvable (état null) ne doit pas prendre leur place.
+    for (const pr of pending.sort((a, b) => Number(b.state === "open") - Number(a.state === "open"))) {
+      const title = open.get(pr.url);
+      if (title !== undefined) {
+        if (pr.state !== "open" || pr.title !== title) updates.push({ url: pr.url, title, state: "open" });
+      } else if (pr.state !== "closed") lookups.push(pr.url);
+    }
+    await Promise.all(
+      [...new Set(lookups)].slice(0, PR_LOOKUPS_MAX).map(async (url) => {
+        try {
+          const path = url.replace("https://github.com/", "/repos/").replace("/pull/", "/pulls/");
+          const pr = await gh<{ title: string; state: "open" | "closed"; merged_at: string | null }>(token, path);
+          updates.push({ url, title: pr.title, state: pr.merged_at ? "merged" : pr.state });
+        } catch (e) {
+          if (!(e instanceof GithubError)) throw e;
+        }
+      }),
+    );
+    if (updates.length)
+      await db.batch(
+        updates.map(({ url, ...set }) => db.update(taskPrs).set(set).where(eq(taskPrs.url, url))) as unknown as [any, ...any[]],
+      );
+  }
+  return select().where(inProject);
+}
+
+/** État GitHub du repo d'un projet, avec l'état à jour des PR rattachées à ses tâches. */
+export async function getProjectGithub(env: Env, db: Db, project: { id: string; repoUrl: string | null }) {
+  const status = await getGithubStatus(env, project.repoUrl);
+  return { ...status, taskPrs: await syncTaskPrs(env, db, project.id, status.pulls ?? []) };
 }

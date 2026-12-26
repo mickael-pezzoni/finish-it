@@ -61,6 +61,10 @@ La page d'un projet lié à un repo github.com affiche ses issues ouvertes, ses 
 exécution de chaque workflow GitHub Actions sur la branche par défaut. L'app n'écrit jamais sur GitHub.
 La page se rafraîchit toutes les 15 s tant que l'onglet est visible. Seule la CI GitHub Actions est lue, pas les CI externes.
 
+Une ou plusieurs PR peuvent être rattachées à une tâche (table `task_prs`), depuis la fenêtre de la tâche ou via le MCP
+(`prs` dans `add_tasks`, `add_prs` / `remove_prs` dans `update_task`) : `#12`, `owner/repo#12` ou l'URL. Leur titre et leur état
+(ouverte, mergée, fermée) sont recopiés de GitHub ; le statut de la tâche, lui, reste manuel.
+
 Secret à définir sur le Worker : `GITHUB_TOKEN` (`npx wrangler secret put GITHUB_TOKEN` ou tableau de bord Cloudflare).
 Un jeton *fine-grained* suffit, avec accès aux repos suivis et les permissions **Issues**, **Pull requests** et **Actions** en
 **Read-only** (Metadata est ajoutée d'office). Sans ce secret, l'app marche normalement et la section indique que GitHub n'est pas connecté.

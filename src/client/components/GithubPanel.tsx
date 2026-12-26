@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { CircleCheck, CircleDot, CircleMinus, CircleX, GitPullRequest, GitPullRequestDraft, LoaderCircle, type LucideIcon } from "lucide-react";
-import { api, type CiState, type GithubStatus } from "../api";
+import { CircleCheck, CircleDot, CircleMinus, CircleX, GitPullRequest, GitPullRequestDraft, ListChecks, LoaderCircle, type LucideIcon } from "lucide-react";
+import { api, type CiState, type GithubStatus, type Task } from "../api";
+import { samePr } from "./TaskPrs";
 
 const REFRESH_MS = 15_000;
 const SHOWN = 5;
@@ -12,7 +13,7 @@ const CI: Record<CiState, [LucideIcon, string]> = {
   neutral: [CircleMinus, "CI ignorée ou annulée"],
 };
 
-function CiIcon({ state }: { state: CiState }) {
+export function CiIcon({ state }: { state: CiState }) {
   const [Icon, label] = CI[state];
   return <span className={`ci ${state}`} title={label} role="img" aria-label={label}><Icon size={15} aria-hidden /></span>;
 }
@@ -26,12 +27,19 @@ function ago(iso: string) {
   return rtf.format(Math.round(min / 1440), "day");
 }
 
-/** Issues, PR et CI du repo lié, en lecture seule. Se met à jour tout seul tant que l'onglet est visible. */
-export function GithubPanel({ projectId }: { projectId: string }) {
+export const isGithubRepo = (url: string | null | undefined) => !!url && /^https:\/\/github\.com\/[^/]+\/[^/]+/i.test(url);
+
+export type GithubState = { data: GithubStatus | null; error: string | null };
+
+/** Suivi du repo lié : se met à jour tout seul tant que l'onglet est visible. Inactif si repoUrl n'est pas sur GitHub. */
+export function useGithub(projectId: string, repoUrl: string | null | undefined): GithubState {
   const [data, setData] = useState<GithubStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
+    if (!isGithubRepo(repoUrl)) return;
     let stopped = false;
     let busy = false;
     const refresh = async () => {
@@ -50,8 +58,13 @@ export function GithubPanel({ projectId }: { projectId: string }) {
     const timer = setInterval(refresh, REFRESH_MS);
     document.addEventListener("visibilitychange", refresh);
     return () => { stopped = true; clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [projectId]);
+  }, [projectId, repoUrl]);
 
+  return { data, error };
+}
+
+/** Issues, PR et CI du repo lié, en lecture seule. */
+export function GithubPanel({ data, error, tasks, onOpenTask }: GithubState & { tasks: Task[]; onOpenTask: (t: Task) => void }) {
   return (
     <section className="github" aria-label="GitHub">
       <div className="github-head">
@@ -74,7 +87,10 @@ export function GithubPanel({ projectId }: { projectId: string }) {
               <Row key={p.number} href={p.url}
                 icon={p.draft ? <GitPullRequestDraft className="muted" size={15} aria-hidden /> : <GitPullRequest className="gh-open" size={15} aria-hidden />}
                 title={p.title} sub={`#${p.number}${p.draft ? " · brouillon" : ""} · ${p.author} · ${ago(p.updatedAt)}`}
-                end={p.ci && <CiIcon state={p.ci} />} />
+                end={p.ci && <CiIcon state={p.ci} />}
+                below={tasks.filter((t) => t.prs.some((pr) => samePr(pr.url, p.url))).map((t) => (
+                  <button key={t.id} className="gh-task" title="Ouvrir la tâche" onClick={() => onOpenTask(t)}><ListChecks size={12} aria-hidden /> <span>{t.title}</span></button>
+                ))} />
             ))} />
           )}
           {data.ci && (
@@ -101,7 +117,7 @@ function Column({ title, rows, more, href, empty }: { title: string; rows: React
   );
 }
 
-function Row({ href, icon, title, sub, end }: { href: string; icon: ReactNode; title: string; sub: string; end?: ReactNode }) {
+function Row({ href, icon, title, sub, end, below }: { href: string; icon: ReactNode; title: string; sub: string; end?: ReactNode; below?: ReactNode }) {
   return (
     <li>
       <a href={href} target="_blank" rel="noreferrer">
@@ -109,6 +125,7 @@ function Row({ href, icon, title, sub, end }: { href: string; icon: ReactNode; t
         <span className="gh-text"><span>{title}</span><span className="muted">{sub}</span></span>
         {end}
       </a>
+      {below}
     </li>
   );
 }

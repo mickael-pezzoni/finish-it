@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ListTree, Plus, Trash2, X } from "lucide-react";
-import type { Task, TaskPatch, TaskStatus } from "../api";
+import type { GithubStatus, Task, TaskPatch, TaskStatus } from "../api";
+import { TaskPrsEditor } from "./TaskPrs";
 import { STATUS_LABEL, STATUSES, StatusButton } from "./Status";
 
-/** Fenêtre d'édition d'une tâche : titre, notes, statut, tâche parente et sous-tâches. */
+/** Fenêtre d'édition d'une tâche : titre, notes, statut, tâche parente, sous-tâches et PR. */
 export function TaskDialog({
   task,
   tasks,
+  github,
   onUpdate,
+  onPrs,
   onRemove,
   onAddSubtask,
   onOpen,
@@ -15,7 +18,9 @@ export function TaskDialog({
 }: {
   task: Task;
   tasks: Task[];
+  github: GithubStatus | null;
   onUpdate: (t: Task, patch: TaskPatch) => void;
+  onPrs: (t: Task, change: { addPrs?: string[]; removePrs?: string[] }) => Promise<void>;
   onRemove: (t: Task) => void;
   onAddSubtask: (parent: Task, title: string) => Promise<void>;
   onOpen: (t: Task) => void;
@@ -94,6 +99,8 @@ export function TaskDialog({
           <AddSubtask onAdd={(v) => onAddSubtask(task, v)} />
         </section>
       )}
+
+      <TaskPrsEditor task={task} github={github} onChange={(change) => onPrs(task, change)} />
 
       <div className="row-between">
         <button type="button" className="danger small" onClick={() => onRemove(task)}><Trash2 size={15} aria-hidden /> Supprimer</button>

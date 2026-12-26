@@ -296,3 +296,17 @@ img.logo { border: 1px solid var(--border); object-fit: contain; }
 .ci.running svg { animation: spin 1.2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ci.running svg { animation: none; } }
+.gh-task { max-width: calc(100% - 29px); margin: 0 0 4px 29px; padding: 1px 7px; border: 0; border-radius: 99px; font-size: 12px; gap: 4px; background: var(--bg); color: var(--muted); }
+.gh-task:hover { color: var(--text); }
+.gh-task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.github-col li .gh-task svg { margin-top: 0; }
+
+/* PR rattachées à une tâche */
+.pr-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; flex: none; max-width: 100%; }
+.pr-chip { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 8px; font-size: 12px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); font-variant-numeric: tabular-nums; }
+.pr-chip:hover { border-color: var(--muted); }
+.pr-chip.open { color: var(--done); }
+.pr-chip.merged { color: #8b5cf6; }
+.pr-chip.closed { color: var(--danger); }
+.pr-chip .ci svg { display: block; width: 13px; height: 13px; }
+.pr-title { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -17,7 +17,7 @@ import {
 import { getDb, type Db } from "./db";
 import { sendLoginCode } from "./mail";
 import * as data from "./data";
-import { getGithubStatus, GithubError } from "./github";
+import { getProjectGithub, GithubError, syncTaskPrs } from "./github";
 import { projects } from "./schema";
 import { eq } from "drizzle-orm";
 import { LogoError, LOGO_MAX_BYTES, removeLogo, storeLogo } from "./logo";
@@ -132,8 +132,8 @@ api.delete("/projects/:id", async (c) => {
 
 /** Issues, PR et CI du repo lié, en lecture seule (voir github.ts). */
 api.get("/projects/:id/github", async (c) => {
-  const [row] = await c.get("db").select({ repoUrl: projects.repoUrl }).from(projects).where(eq(projects.id, c.req.param("id")));
-  return row ? c.json(await getGithubStatus(c.env, row.repoUrl)) : c.json({ error: "Projet introuvable" }, 404);
+  const [row] = await c.get("db").select({ id: projects.id, repoUrl: projects.repoUrl }).from(projects).where(eq(projects.id, c.req.param("id")));
+  return row ? c.json(await getProjectGithub(c.env, c.get("db"), row)) : c.json({ error: "Projet introuvable" }, 404);
 });
 
 // Logos : stockés dans un bucket R2 privé, servis uniquement par ce Worker aux utilisateurs connectés.
@@ -185,8 +185,14 @@ api.put("/projects/:id/order", async (c) => {
   return c.json({ ok: true });
 });
 api.patch("/tasks/:id", async (c) => {
-  const task = await data.updateTask(c.get("db"), c.req.param("id"), await c.req.json());
-  return task ? c.json(task) : c.json({ error: "Tâche introuvable" }, 404);
+  const db = c.get("db");
+  const patch = await c.req.json();
+  const task = await data.updateTask(db, c.req.param("id"), patch);
+  if (!task) return c.json({ error: "Tâche introuvable" }, 404);
+  if (!patch.addPrs?.length) return c.json(task);
+  // PR tout juste rattachée : on lit son titre et son état avant de répondre.
+  await syncTaskPrs(c.env, db, task.projectId);
+  return c.json((await data.withPrs(db, task.projectId, [task]))[0]);
 });
 api.delete("/tasks/:id", async (c) =>
   (await data.deleteTask(c.get("db"), c.req.param("id"))) ? c.json({ ok: true }) : c.json({ error: "Tâche introuvable" }, 404),
