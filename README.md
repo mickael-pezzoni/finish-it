@@ -62,8 +62,10 @@ exécution de chaque workflow GitHub Actions sur la branche par défaut. L'app n
 La page se rafraîchit toutes les 15 s tant que l'onglet est visible. Seule la CI GitHub Actions est lue, pas les CI externes.
 
 Une ou plusieurs PR peuvent être rattachées à une tâche (table `task_prs`), depuis la fenêtre de la tâche ou via le MCP
-(`prs` dans `add_tasks`, `add_prs` / `remove_prs` dans `update_task`) : `#12`, `owner/repo#12` ou l'URL. Leur titre et leur état
-(ouverte, mergée, fermée) sont recopiés de GitHub ; le statut de la tâche, lui, reste manuel.
+(`prs` dans `add_tasks`, `add_prs` / `remove_prs` dans `update_task`) : `#12`, `owner/repo#12` ou l'URL. Leur titre, leurs branches
+(départ et cible) et leur état (ouverte, mergée, fermée) sont recopiés de GitHub. Quand une PR ouverte est mergée, la tâche passe en « Fait » quelle que soit la branche cible, sauf s'il lui reste une
+autre PR ouverte ou une sous-tâche à finir. L'app s'en aperçoit quand la page du projet est ouverte ou quand Claude lit le projet.
+Rattacher une PR déjà mergée ne change pas le statut, et une tâche rouverte à la main le reste.
 
 Secret à définir sur le Worker : `GITHUB_TOKEN` (`npx wrangler secret put GITHUB_TOKEN` ou tableau de bord Cloudflare).
 Un jeton *fine-grained* suffit, avec accès aux repos suivis et les permissions **Issues**, **Pull requests** et **Actions** en

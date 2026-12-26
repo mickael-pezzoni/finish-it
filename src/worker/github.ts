@@ -1,5 +1,6 @@
-import { and, eq, isNull, ne, or } from "drizzle-orm";
-import { DataError, parseGithubRepo } from "./data";
+import { and, eq, inArray, isNotNull, isNull, ne, notExists, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import { DataError, parseGithubRepo, prColumns } from "./data";
 import type { Db } from "./db";
 import { taskPrs, tasks, type TaskPr } from "./schema";
 
@@ -8,13 +9,14 @@ import { taskPrs, tasks, type TaskPr } from "./schema";
 export type CiState = "success" | "failure" | "running" | "neutral";
 export type CiRun = { name: string; state: CiState; url: string; at: string };
 export type GithubItem = { number: number; title: string; url: string; author: string; updatedAt: string };
+export type GithubPull = GithubItem & { draft: boolean; ci: CiState | null; head: string; base: string };
 export type GithubStatus = {
   repo: string;
   url: string;
   defaultBranch: string;
   /** null : partie inaccessible (la raison est dans warnings). */
   issues: (GithubItem & { labels: string[] })[] | null;
-  pulls: (GithubItem & { draft: boolean; ci: CiState | null })[] | null;
+  pulls: GithubPull[] | null;
   /** Dernière exécution de chaque workflow sur la branche par défaut. */
   ci: CiRun[] | null;
   /** Vrai quand la liste est tronquée : il y en a davantage sur GitHub. */
@@ -63,7 +65,7 @@ type RawItem = {
   number: number; title: string; html_url: string; updated_at: string;
   user: { login: string } | null; labels: { name: string }[]; pull_request?: unknown;
 };
-type RawPull = RawItem & { draft: boolean; head: { sha: string } };
+type RawPull = RawItem & { draft: boolean; head: { sha: string; ref: string }; base: { ref: string } };
 type RawRun = {
   name: string | null; workflow_id: number; event: string; head_sha: string;
   status: string; conclusion: string | null; html_url: string; updated_at: string;
@@ -128,6 +130,8 @@ async function load(token: string, repo: string): Promise<GithubStatus> {
     pulls: rawPulls?.map((p) => ({
       ...item(p),
       draft: p.draft,
+      head: p.head.ref,
+      base: p.base.ref,
       ci: combine(latestRuns((prRuns?.workflow_runs ?? []).filter((r) => r.head_sha === p.head.sha)).map(runState)),
     })) ?? null,
     // Une PR venue d'un fork peut avoir une branche du même nom que la branche par défaut.
@@ -164,45 +168,75 @@ export async function getGithubStatus(env: Env, repoUrl: string | null): Promise
 const PR_LOOKUPS_MAX = 10;
 
 /**
- * Met à jour le titre et l'état des PR rattachées aux tâches d'un projet, puis les renvoie toutes.
+ * Passe en « fait » les tâches dont une PR vient d'être mergée, sauf s'il reste une autre PR ouverte (ou non lue)
+ * ou une sous-tâche à finir. Les sous-tâches d'abord : leur parente peut alors être finie à son tour.
+ */
+function completeTasks(db: Db, mergedUrls: string[]) {
+  const child = alias(tasks, "child");
+  const complete = (onlySubtasks: boolean) =>
+    db
+      .update(tasks)
+      .set({ status: "done", completedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          ne(tasks.status, "done"),
+          onlySubtasks ? isNotNull(tasks.parentId) : undefined,
+          inArray(tasks.id, db.select({ id: taskPrs.taskId }).from(taskPrs).where(inArray(taskPrs.url, mergedUrls))),
+          notExists(
+            db.select({ id: taskPrs.taskId }).from(taskPrs)
+              .where(and(eq(taskPrs.taskId, tasks.id), or(isNull(taskPrs.state), eq(taskPrs.state, "open")))),
+          ),
+          notExists(db.select({ id: child.id }).from(child).where(and(eq(child.parentId, tasks.id), ne(child.status, "done")))),
+        ),
+      );
+  return [complete(true), complete(false)];
+}
+
+/**
+ * Met à jour le titre, l'état et les branches des PR rattachées aux tâches d'un projet, puis les renvoie toutes.
  * Une PR mergée ne change plus : elle n'est pas relue. Une PR fermée n'est relue que si elle réapparaît dans openPulls.
+ * Quand une PR passe d'ouverte à mergée, ses tâches sont finies (voir completeTasks) ; rattacher une PR déjà mergée ne change rien.
  * Sans jeton, ou si GitHub échoue, les valeurs enregistrées restent telles quelles.
  */
-export async function syncTaskPrs(env: Env, db: Db, projectId: string, openPulls: GithubItem[] = []): Promise<TaskPr[]> {
+export async function syncTaskPrs(env: Env, db: Db, projectId: string, openPulls: GithubPull[] = []): Promise<TaskPr[]> {
   const inProject = eq(tasks.projectId, projectId);
   const select = () =>
     db
-      .selectDistinct({ url: taskPrs.url, title: taskPrs.title, state: taskPrs.state })
+      .selectDistinct(prColumns)
       .from(taskPrs)
       .innerJoin(tasks, eq(tasks.id, taskPrs.taskId));
   const token = getToken(env);
   if (token) {
     const pending = await select().where(and(inProject, or(isNull(taskPrs.state), ne(taskPrs.state, "merged"))));
-    const open = new Map(openPulls.map((p) => [p.url.toLowerCase(), p.title]));
-    const updates: { url: string; title: string; state: NonNullable<TaskPr["state"]> }[] = [];
+    const open = new Map(openPulls.map((p) => [p.url.toLowerCase(), p]));
+    const updates: TaskPr[] = [];
     const lookups: string[] = [];
     // Les PR ouvertes d'abord : une PR introuvable (état null) ne doit pas prendre leur place.
     for (const pr of pending.sort((a, b) => Number(b.state === "open") - Number(a.state === "open"))) {
-      const title = open.get(pr.url);
-      if (title !== undefined) {
-        if (pr.state !== "open" || pr.title !== title) updates.push({ url: pr.url, title, state: "open" });
+      const now = open.get(pr.url);
+      if (now) {
+        if (pr.state !== "open" || pr.title !== now.title || pr.base !== now.base || pr.head !== now.head)
+          updates.push({ url: pr.url, title: now.title, state: "open", head: now.head, base: now.base });
       } else if (pr.state !== "closed") lookups.push(pr.url);
     }
     await Promise.all(
       [...new Set(lookups)].slice(0, PR_LOOKUPS_MAX).map(async (url) => {
         try {
           const path = url.replace("https://github.com/", "/repos/").replace("/pull/", "/pulls/");
-          const pr = await gh<{ title: string; state: "open" | "closed"; merged_at: string | null }>(token, path);
-          updates.push({ url, title: pr.title, state: pr.merged_at ? "merged" : pr.state });
+          const pr = await gh<RawPull & { state: "open" | "closed"; merged_at: string | null }>(token, path);
+          updates.push({ url, title: pr.title, state: pr.merged_at ? "merged" : pr.state, head: pr.head.ref, base: pr.base.ref });
         } catch (e) {
           if (!(e instanceof GithubError)) throw e;
         }
       }),
     );
+    const wasOpen = new Set(pending.filter((p) => p.state === "open").map((p) => p.url));
+    const merged = updates.filter((u) => u.state === "merged" && wasOpen.has(u.url)).map((u) => u.url);
     if (updates.length)
-      await db.batch(
-        updates.map(({ url, ...set }) => db.update(taskPrs).set(set).where(eq(taskPrs.url, url))) as unknown as [any, ...any[]],
-      );
+      await db.batch([
+        ...updates.map(({ url, ...set }) => db.update(taskPrs).set(set).where(eq(taskPrs.url, url))),
+        ...(merged.length ? completeTasks(db, merged) : []),
+      ] as unknown as [any, ...any[]]);
   }
   return select().where(inProject);
 }

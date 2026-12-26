@@ -50,9 +50,11 @@ export function ProjectPage({ id }: { id: string }) {
   useEffect(() => { load(); }, [load]);
   const github = useGithub(id, project?.repoUrl);
   // Reporte sur les tâches l'état des PR lu à chaque rafraîchissement, sans toucher aux rattachements.
+  // Une PR qui vient d'être mergée peut avoir fini des tâches côté serveur : on recharge alors le projet.
   useEffect(() => {
     const fresh = new Map(github.data?.taskPrs.map((pr) => [pr.url, pr]));
-    if (fresh.size)
+    if (project?.tasks.some((t) => t.prs.some((pr) => pr.state === "open" && fresh.get(pr.url)?.state === "merged"))) load();
+    else if (fresh.size)
       setProject((p) => p && { ...p, tasks: p.tasks.map((t) => (t.prs.length ? { ...t, prs: t.prs.map((pr) => fresh.get(pr.url) ?? pr) } : t)) });
   }, [github.data]);
 

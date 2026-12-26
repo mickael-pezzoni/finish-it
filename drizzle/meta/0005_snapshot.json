@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e0ea0ae8-f400-481f-a727-88f431d93553",
+  "id": "01b383f8-19c8-4b36-b93c-26402b57cba6",
   "prevId": "902c9459-6c0a-4fc9-8445-8c29d220c1b8",
   "tables": {
     "login_codes": {
@@ -207,6 +207,20 @@
         },
         "state": {
           "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "head": {
+          "name": "head",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "base": {
+          "name": "base",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

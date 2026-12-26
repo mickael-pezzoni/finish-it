@@ -13,7 +13,7 @@ export type Task = {
   prs: TaskPr[];
 };
 /** PR rattachée à une tâche ; état null tant qu'il n'a pas pu être lu sur GitHub. */
-export type TaskPr = { url: string; title: string | null; state: "open" | "merged" | "closed" | null };
+export type TaskPr = { url: string; title: string | null; state: "open" | "merged" | "closed" | null; head: string | null; base: string | null };
 export type TaskPatch = Partial<Pick<Task, "title" | "notes" | "status" | "parentId">>;
 export type ProjectLink = { label: string; url: string };
 export type Project = {
@@ -36,7 +36,7 @@ export type GithubStatus = {
   url: string;
   defaultBranch: string;
   issues: (GithubItem & { labels: string[] })[] | null;
-  pulls: (GithubItem & { draft: boolean; ci: CiState | null })[] | null;
+  pulls: (GithubItem & { draft: boolean; ci: CiState | null; head: string; base: string })[] | null;
   ci: { name: string; state: CiState; url: string; at: string }[] | null;
   moreIssues: boolean;
   morePulls: boolean;

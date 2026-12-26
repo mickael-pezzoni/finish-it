@@ -310,3 +310,4 @@ img.logo { border: 1px solid var(--border); object-fit: contain; }
 .pr-chip.closed { color: var(--danger); }
 .pr-chip .ci svg { display: block; width: 13px; height: 13px; }
 .pr-title { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-base { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

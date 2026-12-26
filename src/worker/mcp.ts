@@ -48,7 +48,7 @@ function createServer() {
       "Finish it est le suivi de projets perso de l'utilisateur. Chaque projet a une liste de tâches (todo/doing/done) et peut être lié à un repo GitHub (champ repoUrl). " +
       "Une tâche peut avoir des sous-tâches (un seul niveau) : utilise une tâche parente pour un objectif, ex. « Mise en production », et rattache-lui les tâches qui y mènent. " +
       "Quand tu travailles sur un repo, retrouve le projet correspondant avec list_projects (repoUrl) et tiens ses tâches à jour. " +
-      "Quand tu ouvres une PR, rattache-la à la tâche correspondante (update_task avec add_prs), ou crée la tâche si elle n'existe pas (add_tasks avec prs).",
+      "Quand tu ouvres une PR, rattache-la à la tâche correspondante (update_task avec add_prs), ou crée la tâche si elle n'existe pas (add_tasks avec prs). La tâche passe seule en done quand toutes ses PR sont mergées et ses sous-tâches finies.",
   });
 
   server.registerTool(
@@ -64,13 +64,19 @@ function createServer() {
   server.registerTool(
     "get_project",
     {
-      description: "Détail d'un projet et toutes ses tâches, dans l'ordre. Les sous-tâches sont dans le champ subtasks de leur tâche parente, les PR rattachées dans prs.",
+      description: "Détail d'un projet et toutes ses tâches, dans l'ordre. Les sous-tâches sont dans le champ subtasks de leur tâche parente, les PR rattachées dans prs (état, branche de départ head, branche cible base).",
       inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
       annotations: { readOnlyHint: true },
     },
     safe(async ({ project }, db) => {
-      const p = await resolveProject(db, project);
-      return p ? ok({ ...p, tasks: data.taskTree(p.tasks) }) : fail(`Projet introuvable : ${project}`);
+      let p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      // Une PR mergée depuis la dernière lecture peut avoir fini des tâches.
+      if (p.tasks.some((t) => t.prs.some((pr) => pr.state === "open"))) {
+        await syncTaskPrs(env, db, p.id);
+        p = (await data.getProject(db, p.id)) ?? p;
+      }
+      return ok({ ...p, tasks: data.taskTree(p.tasks) });
     }),
   );
 
@@ -78,7 +84,7 @@ function createServer() {
     "get_github_status",
     {
       description:
-        "État GitHub du repo lié à un projet, en lecture seule : issues ouvertes, PR ouvertes avec leur CI, et dernière exécution " +
+        "État GitHub du repo lié à un projet, en lecture seule : issues ouvertes, PR ouvertes avec leurs branches et leur CI, et dernière exécution " +
         "de chaque workflow GitHub Actions sur la branche par défaut. taskPrs : état des PR rattachées aux tâches du projet.",
       inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
       annotations: { readOnlyHint: true, openWorldHint: true },

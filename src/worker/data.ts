@@ -114,12 +114,14 @@ export const taskPatch = z.object({
 /** Demande refusée pour une raison à afficher telle quelle (API : 400, MCP : message d'erreur). */
 export class DataError extends Error {}
 
+export const prColumns = { url: taskPrs.url, title: taskPrs.title, state: taskPrs.state, head: taskPrs.head, base: taskPrs.base };
+
 export type TaskWithPrs = Task & { prs: TaskPr[] };
 
 /** Ajoute à des tâches d'un même projet leurs PR rattachées, dans l'ordre d'ajout. */
 export async function withPrs(db: Db, projectId: string, list: Task[]): Promise<TaskWithPrs[]> {
   const rows = await db
-    .select({ taskId: taskPrs.taskId, url: taskPrs.url, title: taskPrs.title, state: taskPrs.state })
+    .select({ taskId: taskPrs.taskId, ...prColumns })
     .from(taskPrs)
     .innerJoin(tasks, eq(tasks.id, taskPrs.taskId))
     .where(eq(tasks.projectId, projectId))

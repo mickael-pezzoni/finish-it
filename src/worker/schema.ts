@@ -63,7 +63,7 @@ export const tasks = sqliteTable(
 
 export const PR_STATES = ["open", "merged", "closed"] as const;
 
-/** PR GitHub rattachées à une tâche. Titre et état sont une copie de GitHub (null : pas encore lus). */
+/** PR GitHub rattachées à une tâche. Titre, état et branches sont une copie de GitHub (null : pas encore lus). */
 export const taskPrs = sqliteTable(
   "task_prs",
   {
@@ -72,12 +72,15 @@ export const taskPrs = sqliteTable(
     url: text("url").notNull(),
     title: text("title"),
     state: text("state", { enum: PR_STATES }),
+    /** Branche de départ et branche cible (celle où la PR est, ou sera, mergée). */
+    head: text("head"),
+    base: text("base"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
   },
   (t) => [primaryKey({ columns: [t.taskId, t.url] }), index("task_prs_url_idx").on(t.url)],
 );
 
-export type TaskPr = { url: string; title: string | null; state: (typeof PR_STATES)[number] | null };
+export type TaskPr = { url: string; title: string | null; state: (typeof PR_STATES)[number] | null; head: string | null; base: string | null };
 export type ProjectLink = { label: string; url: string };
 export type Project = typeof projects.$inferSelect;
 export type Task = typeof tasks.$inferSelect;

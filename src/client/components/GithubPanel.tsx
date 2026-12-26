@@ -86,7 +86,7 @@ export function GithubPanel({ data, error, tasks, onOpenTask }: GithubState & { 
             <Column title="Pull requests" more={data.morePulls} href={`${data.url}/pulls`} empty="Aucune PR ouverte" rows={data.pulls.map((p) => (
               <Row key={p.number} href={p.url}
                 icon={p.draft ? <GitPullRequestDraft className="muted" size={15} aria-hidden /> : <GitPullRequest className="gh-open" size={15} aria-hidden />}
-                title={p.title} sub={`#${p.number}${p.draft ? " · brouillon" : ""} · ${p.author} · ${ago(p.updatedAt)}`}
+                title={p.title} sub={`#${p.number} · ${p.head} → ${p.base}${p.draft ? " · brouillon" : ""} · ${p.author} · ${ago(p.updatedAt)}`}
                 end={p.ci && <CiIcon state={p.ci} />}
                 below={tasks.filter((t) => t.prs.some((pr) => samePr(pr.url, p.url))).map((t) => (
                   <button key={t.id} className="gh-task" title="Ouvrir la tâche" onClick={() => onOpenTask(t)}><ListChecks size={12} aria-hidden /> <span>{t.title}</span></button>

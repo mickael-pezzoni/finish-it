@@ -21,10 +21,13 @@ export function PrChips({ prs, github }: { prs: TaskPr[]; github: GithubStatus |
 function PrChip({ pr, github }: { pr: TaskPr; github: GithubStatus | null }) {
   const [Icon, label] = STATE[pr.state ?? "unknown"];
   const ci = github?.pulls?.find((p) => samePr(p.url, pr.url))?.ci;
-  const text = `PR ${prNumber(pr.url)} ${label}${pr.title ? ` : ${pr.title}` : ""}`;
+  const where = pr.base && (pr.state === "merged" ? ` dans ${pr.base}` : ` vers ${pr.base}`);
+  const text = `PR ${prNumber(pr.url)} ${label}${where ?? ""}${pr.title ? ` : ${pr.title}` : ""}`;
   return (
     <a className={`pr-chip ${pr.state ?? "unknown"}`} href={pr.url} target="_blank" rel="noreferrer" title={text} aria-label={text} draggable={false}>
-      <Icon size={13} aria-hidden /> {prNumber(pr.url)}{ci && <CiIcon state={ci} />}
+      <Icon size={13} aria-hidden /> {prNumber(pr.url)}
+      {pr.base && <span className="pr-base">→ {pr.base}</span>}
+      {ci && <CiIcon state={ci} />}
     </a>
   );
 }
@@ -68,7 +71,10 @@ export function TaskPrsEditor({
           {task.prs.map((pr) => (
             <li key={pr.url}>
               <PrChip pr={pr} github={github} />
-              <span className="pr-title">{pr.title ?? <span className="muted">Introuvable ou pas encore lue sur GitHub</span>}</span>
+              <span className="pr-title">
+                {pr.title ?? <span className="muted">Introuvable ou pas encore lue sur GitHub</span>}
+                {pr.head && <span className="muted small-text"> · depuis {pr.head}</span>}
+              </span>
               <button type="button" className="icon-btn" title="Détacher" aria-label={`Détacher la PR ${prNumber(pr.url)}`} disabled={busy} onClick={() => run({ removePrs: [pr.url] })}><X size={15} /></button>
             </li>
           ))}
