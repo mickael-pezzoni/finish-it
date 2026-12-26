@@ -42,13 +42,22 @@ function safe<A>(fn: (args: A, db: Db) => Promise<ReturnType<typeof ok>>) {
   };
 }
 
+/** Mode d'emploi envoyé à Claude à la connexion : « utilise Finish it » dans un CLAUDE.md doit suffire. Rester sous 2 Ko, au-delà certains clients coupent. */
+const INSTRUCTIONS = `Finish it est le suivi de projets perso de l'utilisateur. Un projet a des tâches (todo, doing, done) et peut être lié à un repo GitHub (repoUrl).
+
+Quand tu travailles sur un repo et que l'utilisateur veut utiliser Finish it, suis ces étapes sans attendre qu'il les détaille :
+1. Au début, trouve le projet dont repoUrl est ce repo (list_projects), puis lis ses tâches (get_project). S'il n'existe pas, propose de le créer.
+2. Pour chaque sujet de travail, reprends la tâche existante qui correspond, sinon crée-la (add_tasks). Une tâche = un résultat utile à suivre, pas chaque petite étape. Passe-la en doing quand tu commences.
+3. Dès que tu ouvres une PR, rattache-la à sa tâche (update_task avec add_prs, ex. « #12 »). Une PR sans tâche : crée la tâche avec prs.
+4. Ne passe pas la tâche en done à l'ouverture de la PR : elle y passe seule quand toutes ses PR sont mergées et ses sous-tâches finies. Sans PR, passe-la en done quand le travail est terminé.
+5. Note dans notes ce qui reste à faire ou bloque, et ajoute en todo les suites repérées en chemin.
+
+Sous-tâches (un seul niveau) : une tâche parente pour un objectif, ex. « Mise en production », et les tâches qui y mènent dessous.
+get_github_status donne les issues, les PR et la CI du repo, en lecture seule. Ne supprime rien sans demande explicite.`;
+
 function createServer() {
   const server = new McpServer({ name: "finish-it", version: "1.0.0" }, {
-    instructions:
-      "Finish it est le suivi de projets perso de l'utilisateur. Chaque projet a une liste de tâches (todo/doing/done) et peut être lié à un repo GitHub (champ repoUrl). " +
-      "Une tâche peut avoir des sous-tâches (un seul niveau) : utilise une tâche parente pour un objectif, ex. « Mise en production », et rattache-lui les tâches qui y mènent. " +
-      "Quand tu travailles sur un repo, retrouve le projet correspondant avec list_projects (repoUrl) et tiens ses tâches à jour. " +
-      "Quand tu ouvres une PR, rattache-la à la tâche correspondante (update_task avec add_prs), ou crée la tâche si elle n'existe pas (add_tasks avec prs). La tâche passe seule en done quand toutes ses PR sont mergées et ses sous-tâches finies.",
+    instructions: INSTRUCTIONS,
   });
 
   server.registerTool(
