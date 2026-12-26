@@ -10,7 +10,10 @@ export type Task = {
   position: number;
   createdAt: string;
   completedAt: string | null;
+  prs: TaskPr[];
 };
+/** PR rattachée à une tâche ; état null tant qu'il n'a pas pu être lu sur GitHub. */
+export type TaskPr = { url: string; title: string | null; state: "open" | "merged" | "closed" | null; head: string | null; base: string | null };
 export type TaskPatch = Partial<Pick<Task, "title" | "notes" | "status" | "parentId">>;
 export type ProjectLink = { label: string; url: string };
 export type Project = {
@@ -25,6 +28,23 @@ export type Project = {
 };
 export type ProjectSummary = Project & { taskCount: number; doneCount: number; doingCount: number };
 export type ProjectDetail = Project & { tasks: Task[] };
+export type CiState = "success" | "failure" | "running" | "neutral";
+export type GithubItem = { number: number; title: string; url: string; author: string; updatedAt: string };
+/** Suivi du repo GitHub lié ; une partie à null est inaccessible (voir warnings). */
+export type GithubStatus = {
+  repo: string;
+  url: string;
+  defaultBranch: string;
+  issues: (GithubItem & { labels: string[] })[] | null;
+  pulls: (GithubItem & { draft: boolean; ci: CiState | null; head: string; base: string })[] | null;
+  ci: { name: string; state: CiState; url: string; at: string }[] | null;
+  moreIssues: boolean;
+  morePulls: boolean;
+  warnings: string[];
+  /** PR rattachées aux tâches du projet, avec leur état à jour. */
+  taskPrs: TaskPr[];
+  fetchedAt: string;
+};
 export type AppState = { setupDone: boolean; user: { id: number; email: string } | null; mcpUrl: string };
 
 export const logoUrl = (p: { id: string; logoKey: string | null }) =>
@@ -68,6 +88,7 @@ export const api = {
   logout: () => request("POST", "/logout"),
   projects: (archived = false) => request<ProjectSummary[]>("GET", `/projects${archived ? "?archived=1" : ""}`),
   project: (id: string) => request<ProjectDetail>("GET", `/projects/${id}`),
+  github: (id: string) => request<GithubStatus>("GET", `/projects/${id}/github`),
   createProject: (p: { name: string; description?: string; repoUrl?: string | null; links?: ProjectLink[] }) =>
     request<Project>("POST", "/projects", p),
   updateProject: (id: string, p: Partial<Pick<Project, "name" | "description" | "repoUrl" | "links" | "archived">>) =>
@@ -86,6 +107,7 @@ export const api = {
   addTask: (projectId: string, t: { title: string; notes?: string; status?: TaskStatus; parentId?: string | null }) =>
     request<Task>("POST", `/projects/${projectId}/tasks`, t),
   updateTask: (id: string, t: TaskPatch) => request<Task>("PATCH", `/tasks/${id}`, t),
+  updateTaskPrs: (id: string, p: { addPrs?: string[]; removePrs?: string[] }) => request<Task>("PATCH", `/tasks/${id}`, p),
   deleteTask: (id: string) => request("DELETE", `/tasks/${id}`),
   reorder: (projectId: string, ids: string[]) => request("PUT", `/projects/${projectId}/order`, { ids }),
 };

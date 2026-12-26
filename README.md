@@ -55,10 +55,26 @@ Côté MCP, l'outil `set_project_logo` prend une **URL d'image publique** : le W
 - En local sans clé, le code s'affiche dans la console de `wrangler dev`.
 - Pour changer d'adresse : `DELETE FROM users;` dans D1, puis recréer le compte depuis l'app.
 
+## Suivi GitHub (lecture seule)
+
+La page d'un projet lié à un repo github.com affiche ses issues ouvertes, ses PR ouvertes (avec leur CI) et la dernière
+exécution de chaque workflow GitHub Actions sur la branche par défaut. L'app n'écrit jamais sur GitHub.
+La page se rafraîchit toutes les 15 s tant que l'onglet est visible. Seule la CI GitHub Actions est lue, pas les CI externes.
+
+Une ou plusieurs PR peuvent être rattachées à une tâche (table `task_prs`), depuis la fenêtre de la tâche ou via le MCP
+(`prs` dans `add_tasks`, `add_prs` / `remove_prs` dans `update_task`) : `#12`, `owner/repo#12` ou l'URL. Leur titre, leurs branches
+(départ et cible) et leur état (ouverte, mergée, fermée) sont recopiés de GitHub. Quand une PR ouverte est mergée, la tâche passe en « Fait » quelle que soit la branche cible, sauf s'il lui reste une
+autre PR ouverte ou une sous-tâche à finir. L'app s'en aperçoit quand la page du projet est ouverte ou quand Claude lit le projet.
+Rattacher une PR déjà mergée ne change pas le statut, et une tâche rouverte à la main le reste.
+
+Secret à définir sur le Worker : `GITHUB_TOKEN` (`npx wrangler secret put GITHUB_TOKEN` ou tableau de bord Cloudflare).
+Un jeton *fine-grained* suffit, avec accès aux repos suivis et les permissions **Issues**, **Pull requests** et **Actions** en
+**Read-only** (Metadata est ajoutée d'office). Sans ce secret, l'app marche normalement et la section indique que GitHub n'est pas connecté.
+
 ## Outils MCP
 
 `list_projects`, `get_project`, `create_project`, `update_project`, `delete_project`, `add_tasks`, `update_task`, `reorder_tasks`, `delete_task`,
-`set_project_logo`, `remove_project_logo`.
+`set_project_logo`, `remove_project_logo`, `get_github_status`.
 Un projet se désigne par son id ou son nom exact.
 
 Sous-tâches : `add_tasks` accepte `subtasks` (créer un objectif et ses tâches d'un coup) ou `parent_id` (rattacher à une tâche existante),

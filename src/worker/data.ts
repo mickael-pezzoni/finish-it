@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "./db";
-import { projects, tasks, TASK_STATUSES, type Project, type Task } from "./schema";
+import { projects, taskPrs, tasks, TASK_STATUSES, type Project, type Task, type TaskPr } from "./schema";
 
 const repoUrl = z
   .string()
@@ -31,6 +31,24 @@ export function normalizeRepo(value: string): string | null {
   } catch {
     throw new Error("Lien de repo invalide : utilise owner/repo ou une URL https.");
   }
+}
+
+/** Extrait owner/repo d'un lien github.com, null pour tout autre lien. */
+export function parseGithubRepo(repoUrl: string | null): string | null {
+  const m = repoUrl?.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)/i);
+  if (!m || [m[1], m[2]].some((s) => s === "." || s === "..")) return null;
+  return `${m[1]}/${m[2].replace(/\.git$/, "")}`;
+}
+
+/** Accepte 12, #12, owner/repo#12 ou l'URL d'une PR ; un simple numéro vise le repo du projet. */
+export function normalizePr(value: string, repoUrl: string | null): string {
+  const v = value.trim();
+  const short = v.match(/^(?:([\w.-]+\/[\w.-]+)#|#?)([1-9]\d{0,8})$/);
+  const full = v.match(/^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+)\/pull\/([1-9]\d{0,8})(?:[/?#].*)?$/i);
+  if (!short && !full) throw new DataError(`PR invalide : « ${v} ». Utilise #12, owner/repo#12 ou l'URL de la PR.`);
+  const repo = parseGithubRepo(full ? full[1] : short![1] ? `https://github.com/${short![1]}` : repoUrl);
+  if (!repo) throw new DataError(`« ${v} » : ce projet n'est pas lié à un repo GitHub, donne l'URL complète de la PR.`);
+  return `https://github.com/${repo.toLowerCase()}/pull/${(full ?? short!)[2]}`;
 }
 
 const linkUrl = z.string().trim().min(1).max(500).transform((v, ctx) => {
@@ -70,12 +88,14 @@ export const projectPatch = z.object({
   links: linksSchema.optional(),
   archived: z.boolean().optional(),
 });
+const prRefs = z.array(z.string().trim().min(1).max(300)).max(20);
 const parentId = z.string().trim().min(1).nullable();
 export const taskInput = z.object({
   title: z.string().trim().min(1).max(300),
   notes: z.string().trim().max(10000).optional().default(""),
   status: z.enum(TASK_STATUSES).optional().default("todo"),
   parentId: parentId.optional().default(null),
+  prs: prRefs.optional().default([]),
 });
 /** Une tâche et, éventuellement, ses sous-tâches créées en même temps. */
 export const taskTreeInput = taskInput.extend({
@@ -87,10 +107,27 @@ export const taskPatch = z.object({
   status: z.enum(TASK_STATUSES).optional(),
   position: z.number().int().optional(),
   parentId: parentId.optional(),
+  addPrs: prRefs.optional().default([]),
+  removePrs: prRefs.optional().default([]),
 });
 
 /** Demande refusée pour une raison à afficher telle quelle (API : 400, MCP : message d'erreur). */
 export class DataError extends Error {}
+
+export const prColumns = { url: taskPrs.url, title: taskPrs.title, state: taskPrs.state, head: taskPrs.head, base: taskPrs.base };
+
+export type TaskWithPrs = Task & { prs: TaskPr[] };
+
+/** Ajoute à des tâches d'un même projet leurs PR rattachées, dans l'ordre d'ajout. */
+export async function withPrs(db: Db, projectId: string, list: Task[]): Promise<TaskWithPrs[]> {
+  const rows = await db
+    .select({ taskId: taskPrs.taskId, ...prColumns })
+    .from(taskPrs)
+    .innerJoin(tasks, eq(tasks.id, taskPrs.taskId))
+    .where(eq(tasks.projectId, projectId))
+    .orderBy(asc(taskPrs.createdAt), asc(taskPrs.url));
+  return list.map((t) => ({ ...t, prs: rows.filter((r) => r.taskId === t.id).map(({ taskId, ...pr }) => pr) }));
+}
 
 export type ProjectSummary = Project & { taskCount: number; doneCount: number; doingCount: number };
 
@@ -110,11 +147,11 @@ export async function listProjects(db: Db, opts: { includeArchived?: boolean } =
   return rows.map((r) => ({ ...r.project, taskCount: r.taskCount, doneCount: r.doneCount, doingCount: r.doingCount }));
 }
 
-export async function getProject(db: Db, id: string): Promise<(Project & { tasks: Task[] }) | null> {
+export async function getProject(db: Db, id: string): Promise<(Project & { tasks: TaskWithPrs[] }) | null> {
   const [project] = await db.select().from(projects).where(eq(projects.id, id));
   if (!project) return null;
   const list = await db.select().from(tasks).where(eq(tasks.projectId, id)).orderBy(asc(tasks.position), asc(tasks.createdAt));
-  return { ...project, tasks: list };
+  return { ...project, tasks: await withPrs(db, id, list) };
 }
 
 export async function createProject(db: Db, input: z.input<typeof projectInput>) {
@@ -147,7 +184,7 @@ const touch = (db: Db, projectId: string) =>
   db.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, projectId));
 
 /** Range les tâches en arbre : chaque tâche racine porte ses sous-tâches, dans l'ordre. */
-export function taskTree(list: Task[]) {
+export function taskTree(list: TaskWithPrs[]) {
   return list
     .filter((t) => !t.parentId)
     .map((t) => ({ ...t, subtasks: list.filter((s) => s.parentId === t.id) }));
@@ -163,7 +200,7 @@ async function checkParent(db: Db, projectId: string, id: string) {
 /** Ajoute des tâches (et leurs sous-tâches) à la fin du projet : toutes, ou aucune en cas d'erreur. */
 export async function addTasks(db: Db, projectId: string, inputs: z.input<typeof taskTreeInput>[]) {
   const items = z.array(taskTreeInput).min(1).parse(inputs);
-  const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId));
+  const [project] = await db.select({ repoUrl: projects.repoUrl }).from(projects).where(eq(projects.id, projectId));
   if (!project) return null;
   for (const id of new Set(items.map((t) => t.parentId))) if (id) await checkParent(db, projectId, id);
   if (items.some((t) => t.parentId && t.subtasks.length))
@@ -174,23 +211,31 @@ export async function addTasks(db: Db, projectId: string, inputs: z.input<typeof
     .from(tasks)
     .where(eq(tasks.projectId, projectId));
   let position = max;
-  const row = (t: z.output<typeof taskInput>) => ({
-    id: crypto.randomUUID(),
-    projectId,
-    parentId: t.parentId,
-    title: t.title,
-    notes: t.notes,
-    status: t.status,
-    position: ++position,
-    completedAt: t.status === "done" ? new Date() : null,
-  });
+  const links: { taskId: string; url: string }[] = [];
+  const row = (t: z.output<typeof taskInput>) => {
+    const id = crypto.randomUUID();
+    for (const url of new Set(t.prs.map((p) => normalizePr(p, project.repoUrl)))) links.push({ taskId: id, url });
+    return {
+      id,
+      projectId,
+      parentId: t.parentId,
+      title: t.title,
+      notes: t.notes,
+      status: t.status,
+      position: ++position,
+      completedAt: t.status === "done" ? new Date() : null,
+    };
+  };
   const rows = items.flatMap((t) => {
     const parent = row(t);
     return [parent, ...t.subtasks.map((s) => row({ ...s, parentId: parent.id }))];
   });
-  const res = (await db.batch(rows.map((r) => db.insert(tasks).values(r).returning()) as [any, ...any[]])) as Task[][];
+  const res = (await db.batch([
+    ...rows.map((r) => db.insert(tasks).values(r).returning()),
+    ...links.map((l) => db.insert(taskPrs).values(l)),
+  ] as unknown as [any, ...any[]])) as Task[][];
   await touch(db, projectId);
-  return res.map(([t]) => t);
+  return withPrs(db, projectId, res.slice(0, rows.length).map(([t]) => t));
 }
 
 export async function addTask(db: Db, projectId: string, input: z.input<typeof taskInput>) {
@@ -198,7 +243,7 @@ export async function addTask(db: Db, projectId: string, input: z.input<typeof t
 }
 
 export async function updateTask(db: Db, id: string, patch: z.input<typeof taskPatch>) {
-  const data = taskPatch.parse(patch);
+  const { addPrs, removePrs, ...data } = taskPatch.parse(patch);
   const [current] = await db.select().from(tasks).where(eq(tasks.id, id));
   if (!current) return null;
   if (data.parentId && data.parentId !== current.parentId) {
@@ -207,15 +252,22 @@ export async function updateTask(db: Db, id: string, patch: z.input<typeof taskP
     const [child] = await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.parentId, id)).limit(1);
     if (child) throw new DataError(`« ${current.title} » a des sous-tâches : elle ne peut pas devenir une sous-tâche.`);
   }
+  let added: string[] = [];
+  let removed: string[] = [];
+  if (addPrs.length || removePrs.length) {
+    const [project] = await db.select({ repoUrl: projects.repoUrl }).from(projects).where(eq(projects.id, current.projectId));
+    added = addPrs.map((p) => normalizePr(p, project.repoUrl));
+    removed = removePrs.map((p) => normalizePr(p, project.repoUrl));
+  }
   const completedAt =
     data.status === undefined ? current.completedAt : data.status === "done" ? (current.completedAt ?? new Date()) : null;
-  const [row] = await db
-    .update(tasks)
-    .set({ ...data, completedAt, updatedAt: new Date() })
-    .where(eq(tasks.id, id))
-    .returning();
+  const [[row]] = await db.batch([
+    db.update(tasks).set({ ...data, completedAt, updatedAt: new Date() }).where(eq(tasks.id, id)).returning(),
+    ...(removed.length ? [db.delete(taskPrs).where(and(eq(taskPrs.taskId, id), inArray(taskPrs.url, removed)))] : []),
+    ...(added.length ? [db.insert(taskPrs).values(added.map((url) => ({ taskId: id, url }))).onConflictDoNothing()] : []),
+  ]);
   await touch(db, current.projectId);
-  return row;
+  return (await withPrs(db, current.projectId, [row]))[0];
 }
 
 export async function deleteTask(db: Db, id: string) {

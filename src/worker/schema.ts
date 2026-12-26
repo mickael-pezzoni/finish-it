@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index, primaryKey, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 const now = sql`(unixepoch() * 1000)`;
@@ -61,6 +61,26 @@ export const tasks = sqliteTable(
   (t) => [index("tasks_project_idx").on(t.projectId, t.position), index("tasks_parent_idx").on(t.parentId)],
 );
 
+export const PR_STATES = ["open", "merged", "closed"] as const;
+
+/** PR GitHub rattachées à une tâche. Titre, état et branches sont une copie de GitHub (null : pas encore lus). */
+export const taskPrs = sqliteTable(
+  "task_prs",
+  {
+    taskId: text("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+    /** https://github.com/owner/repo/pull/12, owner/repo en minuscules. */
+    url: text("url").notNull(),
+    title: text("title"),
+    state: text("state", { enum: PR_STATES }),
+    /** Branche de départ et branche cible (celle où la PR est, ou sera, mergée). */
+    head: text("head"),
+    base: text("base"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.url] }), index("task_prs_url_idx").on(t.url)],
+);
+
+export type TaskPr = { url: string; title: string | null; state: (typeof PR_STATES)[number] | null; head: string | null; base: string | null };
 export type ProjectLink = { label: string; url: string };
 export type Project = typeof projects.$inferSelect;
 export type Task = typeof tasks.$inferSelect;

@@ -4,12 +4,18 @@ import { env } from "cloudflare:workers";
 import { z, ZodError } from "zod";
 import { getDb, type Db } from "./db";
 import * as data from "./data";
+import { getProjectGithub, syncTaskPrs } from "./github";
 import { LogoError, removeLogo, storeLogoFromBase64, storeLogoFromUrl } from "./logo";
 import { projects, TASK_STATUSES } from "./schema";
 
 const status = z.enum(TASK_STATUSES).describe("todo = à faire, doing = en cours, done = fait");
 
-const newTask = { title: z.string(), notes: z.string().optional(), status: status.optional() };
+const newTask = {
+  title: z.string(),
+  notes: z.string().optional(),
+  status: status.optional(),
+  prs: z.array(z.string()).max(20).optional().describe("PR GitHub à rattacher : #12 (repo du projet), owner/repo#12 ou URL"),
+};
 
 const ok = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 const fail = (message: string) => ({ content: [{ type: "text" as const, text: message }], isError: true });
@@ -36,12 +42,22 @@ function safe<A>(fn: (args: A, db: Db) => Promise<ReturnType<typeof ok>>) {
   };
 }
 
+/** Mode d'emploi envoyé à Claude à la connexion : « utilise Finish it » dans un CLAUDE.md doit suffire. Rester sous 2 Ko, au-delà certains clients coupent. */
+const INSTRUCTIONS = `Finish it est le suivi de projets perso de l'utilisateur. Un projet a des tâches (todo, doing, done) et peut être lié à un repo GitHub (repoUrl).
+
+Quand tu travailles sur un repo et que l'utilisateur veut utiliser Finish it, suis ces étapes sans attendre qu'il les détaille :
+1. Au début, trouve le projet dont repoUrl est ce repo (list_projects), puis lis ses tâches (get_project). S'il n'existe pas, propose de le créer.
+2. Pour chaque sujet de travail, reprends la tâche existante qui correspond, sinon crée-la (add_tasks). Une tâche = un résultat utile à suivre, pas chaque petite étape. Passe-la en doing quand tu commences.
+3. Dès que tu ouvres une PR, rattache-la à sa tâche (update_task avec add_prs, ex. « #12 »). Une PR sans tâche : crée la tâche avec prs.
+4. Ne passe pas la tâche en done à l'ouverture de la PR : elle y passe seule quand toutes ses PR sont mergées et ses sous-tâches finies. Sans PR, passe-la en done quand le travail est terminé.
+5. Note dans notes ce qui reste à faire ou bloque, et ajoute en todo les suites repérées en chemin.
+
+Sous-tâches (un seul niveau) : une tâche parente pour un objectif, ex. « Mise en production », et les tâches qui y mènent dessous.
+get_github_status donne les issues, les PR et la CI du repo, en lecture seule. Ne supprime rien sans demande explicite.`;
+
 function createServer() {
   const server = new McpServer({ name: "finish-it", version: "1.0.0" }, {
-    instructions:
-      "Finish it est le suivi de projets perso de l'utilisateur. Chaque projet a une liste de tâches (todo/doing/done) et peut être lié à un repo GitHub (champ repoUrl). " +
-      "Une tâche peut avoir des sous-tâches (un seul niveau) : utilise une tâche parente pour un objectif, ex. « Mise en production », et rattache-lui les tâches qui y mènent. " +
-      "Quand tu travailles sur un repo, retrouve le projet correspondant avec list_projects (repoUrl) et tiens ses tâches à jour.",
+    instructions: INSTRUCTIONS,
   });
 
   server.registerTool(
@@ -57,13 +73,34 @@ function createServer() {
   server.registerTool(
     "get_project",
     {
-      description: "Détail d'un projet et toutes ses tâches, dans l'ordre. Les sous-tâches sont dans le champ subtasks de leur tâche parente.",
+      description: "Détail d'un projet et toutes ses tâches, dans l'ordre. Les sous-tâches sont dans le champ subtasks de leur tâche parente, les PR rattachées dans prs (état, branche de départ head, branche cible base).",
       inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
       annotations: { readOnlyHint: true },
     },
     safe(async ({ project }, db) => {
+      let p = await resolveProject(db, project);
+      if (!p) return fail(`Projet introuvable : ${project}`);
+      // Une PR mergée depuis la dernière lecture peut avoir fini des tâches.
+      if (p.tasks.some((t) => t.prs.some((pr) => pr.state === "open"))) {
+        await syncTaskPrs(env, db, p.id);
+        p = (await data.getProject(db, p.id)) ?? p;
+      }
+      return ok({ ...p, tasks: data.taskTree(p.tasks) });
+    }),
+  );
+
+  server.registerTool(
+    "get_github_status",
+    {
+      description:
+        "État GitHub du repo lié à un projet, en lecture seule : issues ouvertes, PR ouvertes avec leurs branches et leur CI, et dernière exécution " +
+        "de chaque workflow GitHub Actions sur la branche par défaut. taskPrs : état des PR rattachées aux tâches du projet.",
+      inputSchema: z.object({ project: z.string().describe("Id du projet, ou son nom exact") }),
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    safe(async ({ project }, db) => {
       const p = await resolveProject(db, project);
-      return p ? ok({ ...p, tasks: data.taskTree(p.tasks) }) : fail(`Projet introuvable : ${project}`);
+      return p ? ok(await getProjectGithub(env, db, p)) : fail(`Projet introuvable : ${project}`);
     }),
   );
 
@@ -200,26 +237,34 @@ function createServer() {
     safe(async ({ project, tasks }, db) => {
       const p = await resolveProject(db, project);
       if (!p) return fail(`Projet introuvable : ${project}`);
-      return ok(await data.addTasks(db, p.id, tasks.map(({ parent_id, ...t }) => ({ ...t, parentId: parent_id }))));
+      const added = await data.addTasks(db, p.id, tasks.map(({ parent_id, ...t }) => ({ ...t, parentId: parent_id })));
+      if (!added?.some((t) => t.prs.length)) return ok(added);
+      await syncTaskPrs(env, db, p.id);
+      return ok(await data.withPrs(db, p.id, added));
     }),
   );
 
   server.registerTool(
     "update_task",
     {
-      description: "Modifie une tâche : titre, notes, statut (todo, doing, done) ou tâche parente. Seuls les champs fournis changent.",
+      description: "Modifie une tâche : titre, notes, statut (todo, doing, done), tâche parente ou PR rattachées. Seuls les champs fournis changent.",
       inputSchema: z.object({
         task_id: z.string(),
         title: z.string().optional(),
         notes: z.string().optional(),
         status: status.optional(),
         parent_id: z.string().nullable().optional().describe("Id de la tâche parente (même projet) ; null pour la détacher"),
+        add_prs: z.array(z.string()).max(20).optional().describe("PR GitHub à rattacher : #12 (repo du projet), owner/repo#12 ou URL"),
+        remove_prs: z.array(z.string()).max(20).optional().describe("PR à détacher, mêmes formats"),
       }),
       annotations: { idempotentHint: true },
     },
-    safe(async ({ task_id, parent_id, ...patch }, db) => {
-      const t = await data.updateTask(db, task_id, { ...patch, parentId: parent_id });
-      return t ? ok(t) : fail(`Tâche introuvable : ${task_id}`);
+    safe(async ({ task_id, parent_id, add_prs, remove_prs, ...patch }, db) => {
+      const t = await data.updateTask(db, task_id, { ...patch, parentId: parent_id, addPrs: add_prs, removePrs: remove_prs });
+      if (!t) return fail(`Tâche introuvable : ${task_id}`);
+      if (!add_prs?.length) return ok(t);
+      await syncTaskPrs(env, db, t.projectId);
+      return ok((await data.withPrs(db, t.projectId, [t]))[0]);
     }),
   );
 
