@@ -58,7 +58,7 @@ Côté MCP, l'outil `set_project_logo` prend une **URL d'image publique** : le W
 ## Suivi GitHub (lecture seule)
 
 La page d'un projet lié à un repo github.com affiche ses issues ouvertes, ses PR ouvertes (avec leur CI) et la dernière
-exécution de chaque workflow GitHub Actions sur la branche par défaut, ainsi que ses releases et ses tags. L'app n'écrit jamais sur GitHub.
+exécution de chaque workflow GitHub Actions sur la branche par défaut, ainsi que ses releases et ses tags. Le tout tient sur une ligne de pastilles, chacune ouvre sa liste au clic. L'app n'écrit jamais sur GitHub.
 La page se rafraîchit toutes les 15 s tant que l'onglet est visible (les versions, toutes les 5 min). Seule la CI GitHub Actions est lue, pas les CI externes.
 
 Une ou plusieurs PR peuvent être rattachées à une tâche (table `task_prs`), depuis la fenêtre de la tâche ou via le MCP

@@ -162,7 +162,7 @@ export function ProjectPage({ id }: { id: string }) {
             </div>
           </div>
           <Links links={project.links} />
-          {isGithubRepo(project.repoUrl) && <GithubPanel {...github} tasks={tasks} onOpenTask={(t) => setOpenTaskId(t.id)} />}
+          {isGithubRepo(project.repoUrl) && <GithubPanel key={project.id} {...github} tasks={tasks} onOpenTask={(t) => setOpenTaskId(t.id)} />}
         </>
       )}
 

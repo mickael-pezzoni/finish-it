@@ -1,10 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { CircleCheck, CircleDot, CircleMinus, CircleX, GitPullRequest, GitPullRequestDraft, ListChecks, LoaderCircle, Rocket, Tag, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { ChevronDown, CircleCheck, CircleDot, CircleMinus, CircleX, GitPullRequest, GitPullRequestDraft, ListChecks, LoaderCircle, Rocket, Tag, type LucideIcon } from "lucide-react";
 import { api, type CiState, type GithubStatus, type Task } from "../api";
 import { samePr } from "./TaskPrs";
 
 const REFRESH_MS = 15_000;
-const SHOWN = 5;
 
 const CI: Record<CiState, [LucideIcon, string]> = {
   success: [CircleCheck, "CI réussie"],
@@ -74,69 +73,111 @@ export function LatestVersion({ data }: { data: GithubStatus | null }) {
   );
 }
 
-/** Issues, PR, CI et versions du repo lié, en lecture seule. */
+/** Un seul état pour toute la CI : le plus urgent l'emporte. */
+const worstCi = (states: CiState[]) => (["failure", "running", "success", "neutral"] as const).find((s) => states.includes(s));
+
+type Section = {
+  id: string;
+  title: string;
+  href: string;
+  empty: string;
+  rows: ReactNode[];
+  more?: boolean;
+  /** Contenu de la pastille. */
+  pill: ReactNode;
+};
+
+/** Issues, PR, CI et versions du repo lié, en lecture seule : une ligne de pastilles, chacune ouvre sa liste par-dessus la page. */
 export function GithubPanel({ data, error, tasks, onOpenTask }: GithubState & { tasks: Task[]; onOpenTask: (t: Task) => void }) {
+  const [open, setOpen] = useState<{ id: string; x: number } | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => { if (!bar.current?.contains(e.target as Node)) setOpen(null); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (bar.current?.contains(document.activeElement)) bar.current.querySelector<HTMLElement>("[aria-expanded=true]")?.focus();
+      setOpen(null);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onPointer); document.removeEventListener("keydown", onKey); };
+  }, [open]);
+
+  const sections = data ? githubSections(data, tasks, (t) => { setOpen(null); onOpenTask(t); }) : [];
+  const current = sections.find((s) => s.id === open?.id);
+  const toggle = (id: string) => (e: MouseEvent<HTMLButtonElement>) => {
+    const x = e.currentTarget.offsetLeft;
+    setOpen((o) => (o?.id === id ? null : { id, x }));
+  };
+
   return (
     <section className="github" aria-label="GitHub">
-      <div className="github-head">
+      <div className="github-bar" ref={bar}>
         <h3>GitHub</h3>
-        {data && !error && <span className="live"><i aria-hidden /> En direct</span>}
+        {sections.map((s) => (
+          <button key={s.id} className="gh-pill" aria-expanded={s === current} title={s.title} onClick={toggle(s.id)}>
+            {s.pill} <ChevronDown className="gh-chevron" size={13} aria-hidden />
+          </button>
+        ))}
+        {data && !error && <span className="live" title="En direct"><i aria-hidden /> <span>En direct</span></span>}
+        {!data && !error && <span className="muted small-text">Chargement…</span>}
+        {current && (
+          <div className="github-pop" role="region" aria-label={current.title} style={{ "--x": `${open!.x}px` } as CSSProperties}>
+            <h4><a href={current.href} target="_blank" rel="noreferrer">{current.title}</a> <span className="count">{current.rows.length}{current.more && "+"}</span></h4>
+            {current.rows.length ? <ul>{current.rows}</ul> : <p className="muted small-text">{current.empty}</p>}
+          </div>
+        )}
       </div>
-      {error && <p className={data ? "error small-text" : "muted small-text"} role="status">{error}{data && " Les infos ci-dessous datent un peu."}</p>}
+      {error && <p className={data ? "error small-text" : "muted small-text"} role="status">{error}{data && " Les infos ci-dessus datent un peu."}</p>}
       {data?.warnings.map((w) => <p key={w} className="muted small-text">{w}</p>)}
-      {!data && !error && <p className="muted small-text">Chargement…</p>}
-      {data && (
-        <div className="github-cols">
-          {data.issues && (
-            <Column title="Issues" more={data.moreIssues} href={`${data.url}/issues`} empty="Aucune issue ouverte" rows={data.issues.map((i) => (
-              <Row key={i.number} href={i.url} icon={<CircleDot className="gh-open" size={15} aria-hidden />} title={i.title}
-                sub={[`#${i.number}`, ago(i.updatedAt), ...i.labels].join(" · ")} />
-            ))} />
-          )}
-          {data.pulls && (
-            <Column title="Pull requests" more={data.morePulls} href={`${data.url}/pulls`} empty="Aucune PR ouverte" rows={data.pulls.map((p) => (
-              <Row key={p.number} href={p.url}
-                icon={p.draft ? <GitPullRequestDraft className="muted" size={15} aria-hidden /> : <GitPullRequest className="gh-open" size={15} aria-hidden />}
-                title={p.title} sub={`#${p.number} · ${p.head} → ${p.base}${p.draft ? " · brouillon" : ""} · ${p.author} · ${ago(p.updatedAt)}`}
-                end={p.ci && <CiIcon state={p.ci} />}
-                below={tasks.filter((t) => t.prs.some((pr) => samePr(pr.url, p.url))).map((t) => (
-                  <button key={t.id} className="gh-task" title="Ouvrir la tâche" onClick={() => onOpenTask(t)}><ListChecks size={12} aria-hidden /> <span>{t.title}</span></button>
-                ))} />
-            ))} />
-          )}
-          {(data.ci || data.versions) && (
-            <div className="github-stack">
-              {data.ci && (
-                <Column title={`CI sur ${data.defaultBranch}`} href={`${data.url}/actions`} empty="Aucune exécution GitHub Actions" rows={data.ci.map((r) => (
-                  <Row key={r.url} href={r.url} icon={<CiIcon state={r.state} />} title={r.name} sub={ago(r.at)} />
-                ))} />
-              )}
-              {data.versions && (
-                <Column title="Versions" href={`${data.url}/releases`} empty="Aucune release ni tag" rows={data.versions.map((v) => (
-                  <Row key={v.tag} href={v.url} title={v.name}
-                    icon={v.kind === "tag" ? <Tag className="muted" size={15} aria-hidden /> : <Rocket className={v.kind === "release" ? "gh-open" : "muted"} size={15} aria-hidden />}
-                    sub={[v.name !== v.tag && v.tag, { release: "release", prerelease: "préversion", tag: "tag" }[v.kind], v.at && ago(v.at)].filter(Boolean).join(" · ")} />
-                ))} />
-              )}
-            </div>
-          )}
-        </div>
-      )}
     </section>
   );
 }
 
-function Column({ title, rows, more, href, empty }: { title: string; rows: ReactNode[]; more?: boolean; href: string; empty: string }) {
-  const [all, setAll] = useState(false);
-  return (
-    <div className="github-col">
-      <h4><a href={href} target="_blank" rel="noreferrer">{title}</a> <span className="count">{rows.length}{more && "+"}</span></h4>
-      {rows.length ? <ul>{all ? rows : rows.slice(0, SHOWN)}</ul> : <p className="muted small-text">{empty}</p>}
-      {rows.length > SHOWN && (
-        <button className="ghost small" onClick={() => setAll(!all)}>{all ? "Réduire" : `Voir les ${rows.length - SHOWN} autres`}</button>
-      )}
-    </div>
-  );
+/** Les parties lisibles du repo ; celles à null sont expliquées par les avertissements. */
+function githubSections(data: GithubStatus, tasks: Task[], onOpenTask: (t: Task) => void): Section[] {
+  const sections: Section[] = [];
+  if (data.issues) sections.push({
+    id: "issues", title: "Issues", href: `${data.url}/issues`, empty: "Aucune issue ouverte", more: data.moreIssues,
+    pill: <>Issues <b>{data.issues.length}{data.moreIssues && "+"}</b></>,
+    rows: data.issues.map((i) => (
+      <Row key={i.number} href={i.url} icon={<CircleDot className="gh-open" size={15} aria-hidden />} title={i.title}
+        sub={[`#${i.number}`, ago(i.updatedAt), ...i.labels].join(" · ")} />
+    )),
+  });
+  if (data.pulls) sections.push({
+    id: "pulls", title: "Pull requests", href: `${data.url}/pulls`, empty: "Aucune PR ouverte", more: data.morePulls,
+    pill: <>PR <b>{data.pulls.length}{data.morePulls && "+"}</b>{data.pulls.some((p) => p.ci === "failure") && <CiIcon state="failure" />}</>,
+    rows: data.pulls.map((p) => (
+      <Row key={p.number} href={p.url}
+        icon={p.draft ? <GitPullRequestDraft className="muted" size={15} aria-hidden /> : <GitPullRequest className="gh-open" size={15} aria-hidden />}
+        title={p.title} sub={`#${p.number} · ${p.head} → ${p.base}${p.draft ? " · brouillon" : ""} · ${p.author} · ${ago(p.updatedAt)}`}
+        end={p.ci && <CiIcon state={p.ci} />}
+        below={tasks.filter((t) => t.prs.some((pr) => samePr(pr.url, p.url))).map((t) => (
+          <button key={t.id} className="gh-task" title="Ouvrir la tâche" onClick={() => onOpenTask(t)}><ListChecks size={12} aria-hidden /> <span>{t.title}</span></button>
+        ))} />
+    )),
+  });
+  if (data.ci) {
+    const state = worstCi(data.ci.map((r) => r.state));
+    sections.push({
+      id: "ci", title: `CI sur ${data.defaultBranch}`, href: `${data.url}/actions`, empty: "Aucune exécution GitHub Actions",
+      pill: <>CI {state ? <CiIcon state={state} /> : <b>0</b>}</>,
+      rows: data.ci.map((r) => <Row key={r.url} href={r.url} icon={<CiIcon state={r.state} />} title={r.name} sub={ago(r.at)} />),
+    });
+  }
+  if (data.versions) sections.push({
+    id: "versions", title: "Versions", href: `${data.url}/releases`, empty: "Aucune release ni tag",
+    pill: data.latestVersion ? <><Tag size={13} aria-hidden /> <b className="gh-version">{data.latestVersion.tag}</b></> : <>Versions <b>{data.versions.length}</b></>,
+    rows: data.versions.map((v) => (
+      <Row key={v.tag} href={v.url} title={v.name}
+        icon={v.kind === "tag" ? <Tag className="muted" size={15} aria-hidden /> : <Rocket className={v.kind === "release" ? "gh-open" : "muted"} size={15} aria-hidden />}
+        sub={[v.name !== v.tag && v.tag, { release: "release", prerelease: "préversion", tag: "tag" }[v.kind], v.at && ago(v.at)].filter(Boolean).join(" · ")} />
+    )),
+  });
+  return sections;
 }
 
 function Row({ href, icon, title, sub, end, below }: { href: string; icon: ReactNode; title: string; sub: string; end?: ReactNode; below?: ReactNode }) {
