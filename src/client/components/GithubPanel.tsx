@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CircleCheck, CircleDot, CircleMinus, CircleX, GitPullRequest, GitPullRequestDraft, ListChecks, LoaderCircle, Rocket, Tag, type LucideIcon } from "lucide-react";
 import { api, type CiState, type GithubStatus, type Task } from "../api";
 import { samePr } from "./TaskPrs";
@@ -89,46 +89,54 @@ type Section = {
 
 /** Issues, PR, CI et versions du repo lié, en lecture seule : une ligne de pastilles, chacune ouvre sa liste par-dessus la page. */
 export function GithubPanel({ data, error, tasks, onOpenTask }: GithubState & { tasks: Task[]; onOpenTask: (t: Task) => void }) {
-  const [open, setOpen] = useState<{ id: string; x: number } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const openPill = () => bar.current?.querySelector<HTMLElement>("[aria-expanded=true]");
+
+  // Garde le volet sous sa pastille : à chaque rendu (un rafraîchissement peut changer les largeurs) et quand la page change de taille.
+  const place = () => pop.current?.style.setProperty("--x", `${openPill()?.offsetLeft ?? 0}px`);
+  useLayoutEffect(place);
 
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: PointerEvent) => { if (!bar.current?.contains(e.target as Node)) setOpen(null); };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (bar.current?.contains(document.activeElement)) bar.current.querySelector<HTMLElement>("[aria-expanded=true]")?.focus();
+      if (bar.current?.contains(document.activeElement)) openPill()?.focus();
       setOpen(null);
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onPointer); document.removeEventListener("keydown", onKey); };
+    window.addEventListener("resize", place);
+    return () => { window.removeEventListener("resize", place); document.removeEventListener("pointerdown", onPointer); document.removeEventListener("keydown", onKey); };
   }, [open]);
 
-  const sections = data ? githubSections(data, tasks, (t) => { setOpen(null); onOpenTask(t); }) : [];
-  const current = sections.find((s) => s.id === open?.id);
-  const toggle = (id: string) => (e: MouseEvent<HTMLButtonElement>) => {
-    const x = e.currentTarget.offsetLeft;
-    setOpen((o) => (o?.id === id ? null : { id, x }));
-  };
+  const sections = data ? githubSections(data, tasks, (t) => {
+    openPill()?.focus(); // la fenêtre de la tâche rendra le focus à la pastille, le volet étant fermé
+    setOpen(null);
+    onOpenTask(t);
+  }) : [];
 
   return (
     <section className="github" aria-label="GitHub">
-      <div className="github-bar" ref={bar}>
+      <div className="github-bar" ref={bar} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(null); }}>
         <h3>GitHub</h3>
         {sections.map((s) => (
-          <button key={s.id} className="gh-pill" aria-expanded={s === current} title={s.title} onClick={toggle(s.id)}>
-            {s.pill} <ChevronDown className="gh-chevron" size={13} aria-hidden />
-          </button>
+          <Fragment key={s.id}>
+            <button className="gh-pill" aria-expanded={s.id === open} title={s.title} onClick={() => setOpen(s.id === open ? null : s.id)}>
+              {s.pill} <ChevronDown className="gh-chevron" size={13} aria-hidden />
+            </button>
+            {s.id === open && (
+              <div className="github-pop" ref={pop} role="region" aria-label={s.title}>
+                <h4><a href={s.href} target="_blank" rel="noreferrer">{s.title}</a> <span className="count">{s.rows.length}{s.more && "+"}</span></h4>
+                {s.rows.length ? <ul>{s.rows}</ul> : <p className="muted small-text">{s.empty}</p>}
+              </div>
+            )}
+          </Fragment>
         ))}
         {data && !error && <span className="live" title="En direct"><i aria-hidden /> <span>En direct</span></span>}
         {!data && !error && <span className="muted small-text">Chargement…</span>}
-        {current && (
-          <div className="github-pop" role="region" aria-label={current.title} style={{ "--x": `${open!.x}px` } as CSSProperties}>
-            <h4><a href={current.href} target="_blank" rel="noreferrer">{current.title}</a> <span className="count">{current.rows.length}{current.more && "+"}</span></h4>
-            {current.rows.length ? <ul>{current.rows}</ul> : <p className="muted small-text">{current.empty}</p>}
-          </div>
-        )}
       </div>
       {error && <p className={data ? "error small-text" : "muted small-text"} role="status">{error}{data && " Les infos ci-dessus datent un peu."}</p>}
       {data?.warnings.map((w) => <p key={w} className="muted small-text">{w}</p>)}

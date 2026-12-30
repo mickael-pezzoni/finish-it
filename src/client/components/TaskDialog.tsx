@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ListTree, Plus, Trash2, X } from "lucide-react";
 import type { GithubStatus, Task, TaskPatch, TaskStatus } from "../api";
 import { TaskPrsEditor } from "./TaskPrs";
@@ -31,7 +31,12 @@ export function TaskDialog({
   const [notes, setNotes] = useState(task.notes);
   const [status, setStatus] = useState<TaskStatus>(task.status);
   const [parentId, setParentId] = useState(task.parentId ?? "");
-  useEffect(() => ref.current?.showModal(), []);
+  // close() avant le retrait de la page : c'est lui qui rend le focus à l'élément d'où la fenêtre a été ouverte.
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
   const children = tasks.filter((t) => t.parentId === task.id);
   const parents = tasks.filter((t) => !t.parentId && t.id !== task.id);
